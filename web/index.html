@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sky OS — The OS that listens</title>
+<meta name="description" content="Sky OS: a modern operating system with Sky AI, a built-in voice & text assistant that controls the whole system." />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✦</text></svg>" />
+<link rel="stylesheet" href="css/main.css" />
+</head>
+<body class="theme-dark wp-0">
+
+<!-- ══════════ BOOT SCREEN ══════════ -->
+<div id="boot-screen" class="screen">
+  <div class="boot-logo">✦</div>
+  <div class="boot-name">Sky&nbsp;OS</div>
+  <div class="boot-tag">The OS that listens</div>
+  <div class="boot-bar"><span id="boot-progress"></span></div>
+  <div class="boot-status" id="boot-status">Starting Sky kernel…</div>
+  <button id="boot-skip" class="boot-skip">Skip →</button>
+</div>
+
+<!-- ══════════ LOCK / LOGIN SCREEN ══════════ -->
+<div id="lock-screen" class="screen hidden">
+  <div class="lock-clock">
+    <div id="lock-time">09:41</div>
+    <div id="lock-date">Tuesday, December 31</div>
+  </div>
+  <button id="lock-unlock" class="lock-user">
+    <span class="avatar">☁️</span>
+    <span>Sky User</span>
+    <small>Click to unlock</small>
+  </button>
+  <div class="lock-hint">Click your avatar or press any key to unlock — Sky AI lives on the desktop ✦</div>
+</div>
+
+<!-- ══════════ SHUTDOWN SCREEN ══════════ -->
+<div id="shutdown-screen" class="screen hidden">
+  <button id="power-on" class="power-btn" title="Power on">⏻</button>
+  <div class="shutdown-text">Sky OS is off. Press power to boot.</div>
+</div>
+
+<!-- ══════════ DESKTOP ══════════ -->
+<div id="desktop" class="hidden">
+  <div id="desktop-icons"></div>
+
+  <!-- Desktop Sky AI widget -->
+  <div id="ai-widget" class="ai-widget" role="button" tabindex="0" aria-label="Open Sky AI">
+    <div class="ai-widget-orb" id="ai-widget-orb">✦</div>
+    <div>
+      <b>Sky AI</b>
+      <span id="ai-widget-sub">“Hey Sky, open my files…”</span>
+    </div>
+  </div>
+
+  <div id="windows"></div>
+  <div id="flash"></div>
+  <div id="brightness-veil"></div>
+</div>
+
+<!-- ══════════ START MENU ══════════ -->
+<div id="start-menu" class="glass-panel hidden">
+  <div class="start-head">
+    <div class="start-search">
+      <span>🔍</span>
+      <input id="start-search-input" type="text" placeholder="Search apps, files, settings…" autocomplete="off" />
+    </div>
+  </div>
+  <div class="start-label">Pinned</div>
+  <div id="start-apps" class="start-apps"></div>
+  <div class="start-foot">
+    <span class="start-user"><span class="avatar sm">☁️</span> Sky User</span>
+    <span>
+      <button id="start-lock" class="icon-btn" title="Lock">🔒</button>
+      <button id="start-restart" class="icon-btn" title="Restart">↻</button>
+      <button id="start-shutdown" class="icon-btn danger" title="Shut down">⏻</button>
+    </span>
+  </div>
+</div>
+
+<!-- ══════════ CONTROL CENTER ══════════ -->
+<div id="control-center" class="glass-panel hidden">
+  <div class="cc-head"><b>Quick Settings</b><span id="cc-user">Sky User</span></div>
+  <div class="cc-toggles">
+    <button class="cc-toggle" data-toggle="wifi"><span>📶</span>Wi-Fi<small></small></button>
+    <button class="cc-toggle" data-toggle="bluetooth"><span>🔵</span>Bluetooth<small></small></button>
+    <button class="cc-toggle" data-toggle="airplane"><span>✈️</span>Airplane<small></small></button>
+    <button class="cc-toggle" data-toggle="nightLight"><span>🌙</span>Night light<small></small></button>
+    <button class="cc-toggle" data-toggle="dark"><span>🌓</span>Dark mode<small></small></button>
+    <button class="cc-toggle" data-toggle="dnd"><span>🔕</span>Focus<small></small></button>
+  </div>
+  <div class="cc-slider-row"><label>☀️ Brightness</label><input id="cc-brightness" type="range" min="30" max="100" value="100" /></div>
+  <div class="cc-slider-row"><label>🔊 Volume</label><input id="cc-volume" type="range" min="0" max="100" value="70" /><span id="cc-volume-val">70%</span></div>
+  <div class="cc-battery">🔋 <span id="cc-battery">Battery —</span></div>
+</div>
+
+<!-- ══════════ SKY AI PANEL ══════════ -->
+<aside id="ai-panel" class="ai-panel hidden" aria-label="Sky AI assistant">
+  <div class="ai-panel-head">
+    <div class="ai-orb-wrap">
+      <div id="ai-orb" class="ai-orb">✦</div>
+      <div>
+        <b>Sky AI</b>
+        <div id="ai-status" class="ai-status">Idle — ask me anything</div>
+      </div>
+    </div>
+    <div class="ai-panel-actions">
+      <button id="ai-speak-toggle" class="icon-btn active" title="Voice replies on/off">🔊</button>
+      <button id="ai-wake-toggle" class="icon-btn" title="Wake word: say “Hey Sky”">🎙️</button>
+      <button id="ai-close" class="icon-btn" title="Close">✕</button>
+    </div>
+  </div>
+  <div id="ai-messages" class="ai-messages"></div>
+  <div class="ai-live" id="ai-live"></div>
+  <div class="ai-chips" id="ai-chips"></div>
+  <form id="ai-form" class="ai-form">
+    <button type="button" id="ai-mic" class="ai-mic" title="Talk to Sky AI">🎙️</button>
+    <input id="ai-input" type="text" placeholder="Text Sky AI… e.g. “open terminal dark mode”" autocomplete="off" />
+    <button type="submit" class="ai-send" title="Send">➤</button>
+  </form>
+  <div class="ai-foot">Sky AI controls the whole OS: apps • windows • themes • volume • files • power…</div>
+</aside>
+
+<!-- ══════════ TASKBAR ══════════ -->
+<div id="taskbar" class="hidden">
+  <button id="task-start" class="task-btn start-btn" title="Start">✦</button>
+  <button id="task-search" class="task-btn" title="Search">🔍</button>
+  <div id="task-pinned" class="task-group"></div>
+  <div id="task-running" class="task-group"></div>
+  <div class="task-spacer"></div>
+  <button id="task-ai" class="ai-task-btn" title="Open Sky AI (voice & text)">
+    <span class="ai-task-orb">✦</span><span class="ai-task-label">Sky AI</span>
+  </button>
+  <div id="task-tray" class="task-tray">
+    <span id="tray-wifi" title="Wi-Fi">📶</span>
+    <span id="tray-battery" title="Battery">🔋</span>
+    <span id="tray-volume" title="Volume">🔊</span>
+    <button id="tray-cc" class="tray-btn" title="Quick settings">⚙️</button>
+  </div>
+  <div id="task-clock" class="task-clock"><div id="clock-time">09:41</div><div id="clock-date">12/31/2026</div></div>
+  <div id="show-desktop" title="Show desktop"></div>
+</div>
+
+<div id="toast-wrap"></div>
+<div id="sr-live" class="sr-only" aria-live="polite"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
