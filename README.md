@@ -3,7 +3,7 @@
 **The OS that listens — on real hardware and in QEMU.**
 
 Sky OS is a modern operating system built natively: a freestanding x86_32
-kernel, drivers, core services, 40+ native applications, and **Sky AI** —
+kernel, drivers, a native graphical desktop (window manager + built-in apps), and **Sky AI** —
 the built-in voice/text assistant that will control the entire system,
 the way Cortana assisted Windows, but wired into the OS itself.
 
@@ -17,7 +17,7 @@ the way Cortana assisted Windows, but wired into the OS itself.
 
 ```bash
 make kernel       # build build/sky.img  (host gcc + GNU as — no NASM, no cross toolchain)
-make qemu         # boot in a QEMU window → Sky Shell at sky@skyos:~$
+make qemu         # boot in a QEMU window → graphical desktop (Terminal app runs the Sky Shell)
 make qemu-test    # headless boot test over serial (asserts banner + every reply)
 python3 qemu/test-unicorn.py   # fallback CPU-emulator boot test (12 checks)
 ```
@@ -31,11 +31,15 @@ Full guide: [`docs/QEMU.md`](docs/QEMU.md).
 → protected mode → banner in VGA + serial → shell commands → ATA probe →
 QEMU power-off port). It caught and we fixed two real kernel bugs en route
 (PIT uptime truncation; shell zero-padding loop).
+The graphical desktop was additionally verified interactively under CPU
+emulation with a VBE framebuffer: windows open/drag/minimize/maximize/close,
+the Terminal app executes shell commands, Sky AI launches apps from chat,
+and Paint draws mouse strokes into its canvas buffer.
 
 ## 🗂️ Folder structure — thousands tracked, 100,000+ generated
 
-Sky OS is laid out like a real modern OS: **8,535 folders in git**
-(6,799 documented subsystem entries, each with its own README), plus a
+Sky OS is laid out like a real modern OS: **8,539 folders in git**
+(6,803 documented subsystem entries, each with its own README), plus a
 generator mode that materialises the complete **100,000+ folder
 deployment matrix** locally in ~12 seconds:
 
@@ -56,7 +60,8 @@ generator is the source of truth, the generated tree is git-ignored.)
 Sky-OS/
 ├── bootloader/        Sky Boot stage-1 (SeaBIOS→protected mode), UEFI/BIOS, Secure Boot
 ├── kernel/            ★ the running kernel: arch/x86_32 boot stub, core, drivers
-│                      (VGA/serial/PS2/PIT/RTC/PCI/ATA), lib, subsystems (terminal, shell), linker.ld
+│                      (VGA text/VBE framebuffer/serial/PS2 keyboard+mouse/PIT/RTC/PCI/ATA), lib,
+│                      subsystems (terminal, shell, gui desktop), linker.ld
 ├── drivers/           display/GPU (Intel/NVIDIA/AMD/virtio), input+biometrics, audio,
 │                      network, storage, USB/PCI/ACPI platform, sensors, bluetooth…
 ├── system/            core services (sky-init, sessions, login, window manager,
@@ -95,11 +100,12 @@ accessibility), productivity, media, smart-home, web and coding — plus
 voice (speech-to-text, text-to-speech, “Hey Sky” wake word), routines,
 on-device privacy modes and a plugin SDK for third-party skills.
 
-Current native status: the kernel's Sky Shell already answers `sky-ai`
-and the service/driver APIs it will drive are landing in the kernel
-(`pci`, `disk`, terminal, timer, RTC…). The full voice+text assistant
-ships with the native window-manager milestone — on the OS, not in a
-browser. Specification & skill catalogue: [`docs/SKY-AI.md`](docs/SKY-AI.md).
+Current native status: the **Sky AI app ships in the desktop** — chat with
+it by typing (or use the Sky Shell's `sky-ai` command): it opens apps,
+tells the time, shows system info and can run shell commands (`run ls`),
+all through the same kernel APIs. Voice I/O (STT/TTS/wake-word) is the
+next milestone, binding to the native audio server. Specification &
+skill catalogue: [`docs/SKY-AI.md`](docs/SKY-AI.md).
 
 ## 🛠️ Develop
 

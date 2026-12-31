@@ -125,7 +125,7 @@ static void print_help(void) {
     kprint("  pci               enumerate PCI devices (lspci)\n");
     kprint("  disk              ATA disk probe + sector-0 read test\n");
     kprint("  beep              PC speaker beep\n");
-    kprint("  gui               about the Sky OS graphical desktop\n");
+    kprint("  gui | desktop     about the Sky OS graphical desktop\n");
     kprint("  clear             clear the screen (Ctrl-L works too)\n");
     kprint("  reboot            restart the machine\n");
     kprint("  shutdown          power off (QEMU/Bochs ACPI port)\n");
@@ -160,7 +160,7 @@ static void machine_shutdown(void) {
 }
 
 /* Execute one command line. Returns through `line` buffer reuse. */
-static void shell_exec(char *line) {
+void shell_execute(char *line) {
     /* Split into command word + argument. */
     while (*line == ' ') line++;
     if (*line == '\0') return;
@@ -215,11 +215,12 @@ static void shell_exec(char *line) {
         kprint("Sky AI - the Sky OS assistant - is online.\n");
         kprint("Native status: intent engine + skills live under sky-ai/ and\n");
         kprint("drive the OS through the same service APIs this shell uses.\n");
-        kprint("Roadmap: window manager apps, then voice I/O on native audio.\n");
-    } else if (kstrcmp(cmdbuf, "gui") == 0) {
-        kprint("The Sky OS graphical desktop is native (compositor in\n");
-        kprint("graphics/); this kernel shell is its foundation. There is\n");
-        kprint("deliberately NO browser build - Sky OS runs on hardware/QEMU.\n");
+        kprint("Open the Sky AI app on the desktop to chat with it, or\n");
+        kprint("type commands here in the Terminal app - same engine.\n");
+    } else if (kstrcmp(cmdbuf, "gui") == 0 || kstrcmp(cmdbuf, "desktop") == 0) {
+        kprint("Sky OS boots straight to the native graphical desktop\n");
+        kprint("when a std-VGA (Bochs VBE) display is present - this text\n");
+        kprint("shell is its fallback on display-less emulators.\n");
     } else if (kstrcmp(cmdbuf, "pci") == 0) {
         kprint("PCI devices (bus 0):\n");
         pci_enumerate_and_print();
@@ -242,7 +243,7 @@ void shell_run(void) {
     for (;;) {
         kprint(PROMPT);
         shell_readline(line, sizeof(line));
-        shell_exec(line);
+        shell_execute(line);
         timer_poll();
     }
 }

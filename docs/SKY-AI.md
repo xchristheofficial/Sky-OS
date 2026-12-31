@@ -38,10 +38,11 @@ movie-night, focus mode) compose skills into one utterance.
 | Piece | Status |
 |---|---|
 | Kernel shell command `sky-ai` | ✅ live — reports assistant status from the native shell |
+| Sky AI desktop app | ✅ live — chat window in the native desktop (`kernel/subsystems/gui/`): opens apps, tells time/date, shows system info, runs shell commands (`run …`) |
 | Console services it will drive | ✅ live — terminal, timer, RTC, PCI, ATA drivers + shell |
-| Brain / intent-router / planner | 🔨 in `sky-ai/core/` — next milestone with the window manager |
+| Brain / intent-router / planner | 🔨 keyword intent engine ships in the desktop app today; full planner/NLU in `sky-ai/core/` is the next milestone |
 | Voice STT/TTS/wake-word | 🔨 in `sky-ai/voice/` — binds to the native audio server (`audio/`) |
-| Skills (system-control etc.) | 🔨 catalogued below; handlers land per-service |
+| Skills (system-control etc.) | 🔨 first skills live in the desktop app (open-app, time, sysinfo, run-command, shutdown); service-backed handlers land per-service |
 | Vision / learning / privacy | 🔨 in `sky-ai/vision|learning|privacy/` (on-device-first design) |
 
 ## Skill catalogue (native target behaviour)

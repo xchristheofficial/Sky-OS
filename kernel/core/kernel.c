@@ -21,6 +21,8 @@
 #include "pci.h"
 #include "ata.h"
 #include "shell.h"
+#include "framebuffer.h"
+#include "gui.h"
 #include "io.h"
 
 static void print_banner(void) {
@@ -70,7 +72,21 @@ void kernel_main(void) {
     boot_log();
     sti();
 
-    /* The shell never returns; if it somehow did, park the CPU. */
+    /* Graphical desktop when a Bochs-VBE display is present (real
+     * QEMU/hardware). Display-less emulators (the Unicorn boot
+     * test) get the text Sky Shell instead — same commands. */
+    if (framebuffer_init()) {
+        const framebuffer_t *fb = fb_info();
+        kprintf("[      gui   ] Bochs VBE framebuffer %ux%u @ %u bpp, aperture 0x%x\n",
+                fb->width, fb->height, fb->bpp, fb->base);
+        kprint("[      gui   ] native desktop starting (Terminal app runs the Sky Shell)\n");
+        terminal_set_graphics(1);
+        gui_run();
+    } else {
+        kprint("[      gui   ] no VBE display on this machine - Sky Shell fallback\n");
+    }
+
+    /* Neither entry point returns; if one somehow did, park. */
     shell_run();
     for (;;) cpu_halt();
 }

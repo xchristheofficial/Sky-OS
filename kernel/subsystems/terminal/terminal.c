@@ -9,8 +9,36 @@
 #include "kstring.h"
 #include <stdarg.h>
 
+static int g_graphics = 0;
+static int g_capture = 0;
+static unsigned g_capture_len = 0;
+static char g_capture_buf[16384];
+
+void terminal_set_graphics(int on) { g_graphics = on ? 1 : 0; }
+int terminal_graphics(void) { return g_graphics; }
+
+void terminal_capture_begin(void) {
+    g_capture = 1;
+    g_capture_len = 0;
+    g_capture_buf[0] = '\0';
+}
+
+const char *terminal_capture_end(void) {
+    g_capture = 0;
+    g_capture_buf[g_capture_len < sizeof(g_capture_buf) ? g_capture_len : sizeof(g_capture_buf) - 1] = '\0';
+    return g_capture_buf;
+}
+
 void kputc(char c) {
-    vga_putc(c);
+    if (g_capture) {
+        if ((c >= ' ' && c < 127) || c == '\n' || c == '\t' || c == '\r') {
+            if (g_capture_len < sizeof(g_capture_buf) - 1) {
+                g_capture_buf[g_capture_len++] = c;
+                g_capture_buf[g_capture_len] = '\0';
+            }
+        }
+    }
+    if (!g_graphics) vga_putc(c);
     serial_putc(c);
 }
 

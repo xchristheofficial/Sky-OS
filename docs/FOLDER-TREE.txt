@@ -1,5 +1,5 @@
 Sky OS folder tree (canonical, git-tracked).
-Total folders: 8543
+Total folders: 8539
 Full 100,000+ folder deployment matrix (274,992 folders, verified): `make full-tree` -> ./generated-tree
 Regenerate: python3 tools/generate_structure.py
 
@@ -54,14 +54,6 @@ bootloader/sky-boot\
 bootloader/sky-boot/loader\
 bootloader/sky-boot/splash\
 bootloader/uefi\
-build/bootloader\
-build/kernel\
-build/kernel/core\
-build/kernel/drivers\
-build/kernel/lib\
-build/kernel/subsystems\
-build/kernel/subsystems/shell\
-build/kernel/subsystems/terminal\
 community\
 community/events\
 community/plugins\
@@ -574,7 +566,9 @@ kernel/debug/profiling\
 kernel/debug/tracing\
 kernel/drivers\
 kernel/drivers-core\
+kernel/drivers/framebuffer\
 kernel/drivers/keyboard\
+kernel/drivers/mouse\
 kernel/drivers/pic\
 kernel/drivers/pit\
 kernel/drivers/rtc\
@@ -601,6 +595,8 @@ kernel/subsystems\
 kernel/subsystems/devfs\
 kernel/subsystems/elf-loader\
 kernel/subsystems/framebuffer\
+kernel/subsystems/gui\
+kernel/subsystems/gui/apps\
 kernel/subsystems/initramfs\
 kernel/subsystems/procfs\
 kernel/subsystems/shell\

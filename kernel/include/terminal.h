@@ -10,4 +10,17 @@ void kprint(const char *s);
 void kprintf(const char *fmt, ...);
 void kclear(void);
 
+/* Graphics mode: once the framebuffer desktop owns the display, VGA
+ * text writes stop (the framebuffer replaces that memory) while
+ * serial output continues for headless/headed testing. */
+void terminal_set_graphics(int on);
+int terminal_graphics(void);
+
+/* Output capture: while active, every character passed to kputc is
+ * also appended to an internal buffer. The GUI terminal uses this to
+ * render Sky Shell command output inside its window. Serial output
+ * is NOT suppressed — headless tests keep working unchanged. */
+void terminal_capture_begin(void);
+const char *terminal_capture_end(void);
+
 #endif /* SKY_TERMINAL_H */
