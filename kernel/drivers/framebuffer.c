@@ -186,6 +186,79 @@ void fb_blend_rect(int x, int y, int w, int h, uint32_t color, int alpha) {
     }
 }
 
+
+static uint32_t fb_lerp_rgb(uint32_t a, uint32_t b, int t) { /* t: 0..255 */
+    uint32_t ca[3] = {(a >> 16) & 0xFFu, (a >> 8) & 0xFFu, a & 0xFFu};
+    uint32_t cb[3] = {(b >> 16) & 0xFFu, (b >> 8) & 0xFFu, b & 0xFFu};
+    uint32_t o[3];
+    for (int i = 0; i < 3; i++) o[i] = (ca[i] * (uint32_t)(255 - t) + cb[i] * (uint32_t)t) / 255u;
+    return (o[0] << 16) | (o[1] << 8) | o[2];
+}
+
+static int fb_isqrt(int v) {
+    if (v <= 0) return 0;
+    int r = 0;
+    int bit = 1 << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return r;
+}
+
+void fb_fill_rounded_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom) {
+    if (!g_fb.available || w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r < 0) r = 0;
+    for (int row = 0; row < h; row++) {
+        int inset = 0;
+        if (row < r) inset = corner_inset(row, r);
+        else if (row >= h - r) inset = corner_inset(h - 1 - row, r);
+        int tt = h > 1 ? row * 255 / (h - 1) : 0;
+        fb_fill_rect(x + inset, y + row, w - 2 * inset, 1, fb_lerp_rgb(top, bottom, tt));
+    }
+}
+
+void fb_blend_rounded(int x, int y, int w, int h, int r, uint32_t color, int alpha) {
+    if (!g_fb.available || w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r < 0) r = 0;
+    for (int row = 0; row < h; row++) {
+        int inset = 0;
+        if (row < r) inset = corner_inset(row, r);
+        else if (row >= h - r) inset = corner_inset(h - 1 - row, r);
+        fb_blend_rect(x + inset, y + row, w - 2 * inset, 1, color, alpha);
+    }
+}
+
+void fb_fill_circle(int cx, int cy, int r, uint32_t color) {
+    if (!g_fb.available || r < 0) return;
+    for (int dy = -r; dy <= r; dy++) {
+        int half = fb_isqrt(r * r - dy * dy);
+        fb_fill_rect(cx - half, cy + dy, 2 * half + 1, 1, color);
+    }
+}
+
+void fb_blend_circle_soft(int cx, int cy, int r, uint32_t color, int max_alpha) {
+    if (!g_fb.available || r <= 0 || max_alpha <= 0) return;
+    int step = r / 16 + 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int half = fb_isqrt(r * r - dy * dy);
+        for (int sx = -half; sx < half; sx += step) {
+            int ex = sx + step > half ? half : sx + step;
+            int dxm = (sx + ex) / 2;
+            int d = fb_isqrt(dxm * dxm + dy * dy);
+            if (d > r) d = r;
+            int a = max_alpha * (r - d) / r;
+            if (a > 0) fb_blend_rect(cx + sx, cy + dy, ex - sx, 1, color, a);
+        }
+    }
+}
+
 void fb_draw_char(int x, int y, char c, uint32_t color, int scale) {
     if (!g_fb.available) return;
     if (scale < 1) scale = 1;

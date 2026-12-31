@@ -36,8 +36,15 @@
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 static int isqrt_int(int v) {
+    if (v <= 0) return 0;
     int r = 0;
-    while ((r + 1) * (r + 1) <= v) r++;
+    int bit = 1 << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
     return r;
 }
 
@@ -88,13 +95,99 @@ static void draw_diamond(int cx, int cy, int r, uint32_t color) {
     }
 }
 
+
+/* Thick Bresenham line (icon glyphs, graph traces, cursor tools). */
+static void draw_line(int x1, int y1, int x2, int y2, uint32_t color, int thick) {
+    if (thick < 1) thick = 1;
+    int dx = x2 - x1, dy = y2 - y1;
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    int steps = adx > ady ? adx : ady;
+    if (steps == 0) steps = 1;
+    for (int i = 0; i <= steps; i++) {
+        int px = x1 + dx * i / steps;
+        int py = y1 + dy * i / steps;
+        fb_fill_rect(px - thick / 2, py - thick / 2, thick, thick, color);
+    }
+}
+
+static void draw_circle_outline(int cx, int cy, int r, uint32_t color, int thick) {
+    if (r < 0) return;
+    if (thick < 1) thick = 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int half = isqrt_int(r * r - dy * dy);
+        int tt = thick;
+        if (2 * half + 1 < tt) tt = 2 * half + 1;
+        fb_fill_rect(cx - half, cy + dy, tt, 1, color);
+        fb_fill_rect(cx + half - tt + 1, cy + dy, tt, 1, color);
+    }
+}
+
+static void draw_diamond_outline(int cx, int cy, int r, uint32_t color, int thick) {
+    if (r < 0) return;
+    if (thick < 1) thick = 1;
+    for (int dy = -r; dy <= r; dy++) {
+        int half = r - (dy < 0 ? -dy : dy);
+        int tt = thick;
+        if (2 * half + 1 < tt) tt = 2 * half + 1;
+        fb_fill_rect(cx - half, cy + dy, tt, 1, color);
+        fb_fill_rect(cx + half - tt + 1, cy + dy, tt, 1, color);
+    }
+}
+
+/* Letter-spaced text for micro-labels and headings. */
+static int text_width_tracked(const char *s, int scale, int tracking) {
+    int n = 0;
+    for (const char *p = s; *p; p++) n++;
+    if (n == 0) return 0;
+    return fb_text_width(s, scale) + tracking * (n - 1);
+}
+
+static void draw_text_tracked(int x, int y, const char *s, uint32_t color, int scale, int tracking) {
+    int cx = x;
+    for (; *s; s++) {
+        fb_draw_char(cx, y, *s, color, scale);
+        cx += 8 * scale + tracking;
+    }
+}
+
+static void draw_text_centered_tracked(int cx, int y, const char *s, uint32_t color, int scale, int tracking) {
+    draw_text_tracked(cx - text_width_tracked(s, scale, tracking) / 2, y, s, color, scale, tracking);
+}
+
+/* Text with a hard drop shadow (wallpaper labels, splash, widgets). */
+static void draw_text_shadow(int x, int y, const char *s, uint32_t color, int scale) {
+    fb_draw_text(x + scale, y + scale, s, COL(6, 10, 22), scale);
+    fb_draw_text(x, y, s, color, scale);
+}
+
+static void draw_text_centered_shadow(int cx, int y, const char *s, uint32_t color, int scale) {
+    int x = cx - fb_text_width(s, scale) / 2;
+    draw_text_shadow(x, y, s, color, scale);
+}
+
+/* Four-point sparkle (Sky AI motif): union of a tall and wide diamond
+ * with concave sides. */
+static void draw_sparkle(int cx, int cy, int r, uint32_t color) {
+    if (r < 2) { fb_fill_circle(cx, cy, r, color); return; }
+    for (int dy = -r; dy <= r; dy++) {
+        int ady = dy < 0 ? -dy : dy;
+        int half = (r - ady) * (r - ady) / r;
+        fb_fill_rect(cx - half, cy + dy, 2 * half + 1, 1, color);
+    }
+    for (int dx = -r; dx <= r; dx++) {
+        int adx = dx < 0 ? -dx : dx;
+        int half = (r - adx) * (r - adx) / r;
+        fb_fill_rect(cx + dx, cy - half, 1, 2 * half + 1, color);
+    }
+}
+
 /* ── themes & apps ── */
-typedef struct { uint32_t top, bot, accent, glow; const char *name; } Theme;
+typedef struct { uint32_t top, bot, accent, glow; const char *name; int stars; uint32_t ridge; } Theme;
 static const Theme THEMES[4] = {
-    { COL(38, 34, 96),   COL(10, 60, 92),   COL(56, 189, 248), COL(125, 211, 252), "Aurora"  },
-    { COL(8, 120, 160),  COL(10, 48, 84),   COL(45, 212, 191), COL(153, 246, 228), "Ocean"   },
-    { COL(110, 38, 62),  COL(28, 24, 68),   COL(251, 191, 36), COL(253, 186, 116), "Sunset"  },
-    { COL(71, 85, 105),  COL(13, 20, 36),   COL(148, 163, 184), COL(203, 213, 225), "Graphite" },
+    { COL(38, 34, 96),   COL(10, 60, 92),   COL(56, 189, 248), COL(125, 211, 252), "Aurora",   130, COL(27, 25, 72) },
+    { COL(8, 120, 160),  COL(10, 48, 84),   COL(45, 212, 191), COL(153, 246, 228), "Ocean",    40,  COL(5, 42, 66) },
+    { COL(110, 38, 62),  COL(28, 24, 68),   COL(251, 191, 36), COL(253, 186, 116), "Sunset",   60,  COL(32, 18, 58) },
+    { COL(71, 85, 105),  COL(13, 20, 36),   COL(148, 163, 184), COL(203, 213, 225), "Graphite", 0,   COL(8, 12, 24) },
 };
 static int theme_idx = 0;
 static uint32_t g_accent = COL(56, 189, 248);
@@ -188,6 +281,117 @@ static void close_app(int type) {
     w->maximized = 0;
     remove_from_z(type);
     g_need_render = 1;
+}
+
+
+/* Layered soft drop shadow: three offset rounded panels whose
+ * alphas compound into a gentle falloff. */
+static void draw_soft_shadow(int x, int y, int w, int h, int r) {
+    if (!g_shadows) return;
+    (void)r;
+    /* Feathered drop shadow, but only the bands that actually peek out
+     * from behind the element (right + bottom) are blended — the rest
+     * would be hidden under the element itself. Three offset layers
+     * compound into a soft falloff at a fraction of the pixel cost. */
+    static const int offs[3][2] = { {3, 6}, {6, 10}, {9, 14} };
+    static const int alphas[3] = { 52, 36, 22 };
+    for (int i = 0; i < 3; i++) {
+        int ox = offs[i][0], oy = offs[i][1];
+        fb_blend_rect(x + w, y + oy, ox, h, COL(2, 6, 23), alphas[i]);      /* right band */
+        fb_blend_rect(x + ox, y + h, w, oy, COL(2, 6, 23), alphas[i]);      /* bottom band */
+    }
+}
+
+static int icon_u(int pct, int size) { return pct * size / 100; }
+
+/* Detailed glyph artwork drawn inside an app icon tile. */
+static void draw_app_icon_symbol(int type, int x, int y, int size) {
+    int cx = x + size / 2, cy = y + size / 2;
+    int th = size / 24;
+    if (th < 1) th = 1;
+    uint32_t white = COL(255, 255, 255);
+    switch (type) {
+        case APP_TERMINAL: {
+            draw_line(x + icon_u(20, size), y + icon_u(30, size),
+                      x + icon_u(38, size), y + icon_u(50, size), white, th + 1);
+            draw_line(x + icon_u(38, size), y + icon_u(50, size),
+                      x + icon_u(20, size), y + icon_u(70, size), white, th + 1);
+            fb_fill_rect(x + icon_u(46, size), y + icon_u(66, size), icon_u(28, size), th * 2, white);
+            break;
+        }
+        case APP_FILES: {
+            uint32_t base = APPS[type].color;
+            fb_fill_rounded(x + icon_u(13, size), y + icon_u(25, size), icon_u(74, size), icon_u(50, size), icon_u(10, size), white);
+            fb_fill_rect(x + icon_u(13, size), y + icon_u(25, size), icon_u(32, size), icon_u(12, size), white);
+            fb_fill_rounded(x + icon_u(13, size), y + icon_u(41, size), icon_u(74, size), icon_u(34, size), icon_u(8, size),
+                            lerp_color(white, base, 30));
+            fb_fill_rect(x + icon_u(24, size), y + icon_u(54, size), icon_u(26, size), th, lerp_color(base, COL(0, 0, 0), 30));
+            break;
+        }
+        case APP_SKYAI: {
+            draw_sparkle(cx, cy - icon_u(3, size), icon_u(27, size), white);
+            draw_sparkle(x + icon_u(74, size), y + icon_u(26, size), icon_u(9, size), white);
+            draw_sparkle(x + icon_u(24, size), y + icon_u(72, size), icon_u(7, size), white);
+            break;
+        }
+        case APP_PAINT: {
+            fb_fill_circle(cx, cy - icon_u(2, size), icon_u(26, size), white);
+            fb_fill_circle(cx - icon_u(12, size), cy - icon_u(12, size), icon_u(6, size), COL(239, 68, 68));
+            fb_fill_circle(cx + icon_u(11, size), cy - icon_u(11, size), icon_u(6, size), COL(59, 130, 246));
+            fb_fill_circle(cx + icon_u(12, size), cy + icon_u(8, size), icon_u(6, size), COL(234, 179, 8));
+            fb_fill_circle(cx - icon_u(11, size), cy + icon_u(9, size), icon_u(6, size), COL(34, 197, 94));
+            fb_fill_circle(cx + icon_u(2, size), cy + icon_u(13, size), icon_u(6, size),
+                           lerp_color(APPS[type].color, COL(0, 0, 0), 20));
+            break;
+        }
+        case APP_MONITOR: {
+            static const int px[6] = { 12, 30, 41, 53, 64, 84 };
+            static const int py[6] = { 56, 56, 32, 74, 44, 44 };
+            for (int i = 0; i < 5; i++)
+                draw_line(x + icon_u(px[i], size), y + icon_u(py[i], size),
+                          x + icon_u(px[i + 1], size), y + icon_u(py[i + 1], size), white, th + 1);
+            for (int i = 0; i < 6; i++)
+                fb_fill_circle(x + icon_u(px[i], size), y + icon_u(py[i], size), th, white);
+            break;
+        }
+        case APP_SETTINGS: {
+            static const int gear[8][2] = {{34,0},{24,24},{0,34},{-24,24},{-34,0},{-24,-24},{0,-34},{24,-24}};
+            for (int i = 0; i < 8; i++) {
+                int ox = gear[i][0], oy = gear[i][1];
+                draw_line(cx + icon_u(ox * 55 / 100, size), cy + icon_u(oy * 55 / 100, size),
+                          cx + icon_u(ox, size), cy + icon_u(oy, size), white, th + 1);
+            }
+            draw_circle_outline(cx, cy, icon_u(24, size), white, th + 1);
+            fb_fill_circle(cx, cy, icon_u(12, size), white);
+            fb_fill_circle(cx, cy, icon_u(6, size), lerp_color(APPS[type].color, COL(0, 0, 0), 25));
+            break;
+        }
+        default: { /* APP_ABOUT: info glyph */
+            draw_circle_outline(cx, cy, icon_u(26, size), white, th + 1);
+            fb_fill_circle(cx, cy - icon_u(12, size), th + 1 < 2 ? 2 : th + 1, white);
+            fb_fill_rect(cx - th, cy - icon_u(3, size), th * 2, icon_u(19, size), white);
+            break;
+        }
+    }
+}
+
+/* Gradient app tile with gloss; detailed symbol at desktop size,
+ * monogram at chip size. */
+static void draw_app_icon_tile(int x, int y, int size, int type) {
+    uint32_t base = APPS[type].color;
+    int r = size * 22 / 100;
+    if (r < 2) r = 2;
+    fb_fill_rounded_gradient(x, y, size, size, r,
+                             lerp_color(base, COL(255, 255, 255), 38),
+                             lerp_color(base, COL(0, 0, 0), 20));
+    if (size >= 24)
+        fb_blend_rounded(x + size / 10, y + size / 8, size * 8 / 10, size / 3, r, COL(255, 255, 255), 36);
+    if (size < 30) {
+        int tw = fb_text_width(APPS[type].mono, 1);
+        fb_draw_text(x + (size - tw) / 2, y + (size - 8) / 2, APPS[type].mono, COL(255, 255, 255), 1);
+        return;
+    }
+    draw_app_icon_symbol(type, x, y, size);
 }
 
 /* sanitize + append one display line into a fixed line buffer */
@@ -328,7 +532,8 @@ static void term_init(void) {
 
 static void term_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
-    fb_fill_rect(cx, cy, cw, ch, COL(8, 13, 26));
+    for (int gy = 0; gy < ch; gy++)
+        fb_fill_rect(cx, cy + gy, cw, 1, lerp_color(COL(8, 13, 26), COL(11, 19, 38), ch > 1 ? gy * 255 / (ch - 1) : 0));
     int x = cx + 12;
     int y = cy + 10;
     int lineh = 11;
@@ -387,10 +592,12 @@ static const FEntry *files_entries(int *out_n) {
 static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
-    fb_fill_rect(cx, cy, cw, 32, COL(226, 232, 240));
+    /* toolbar: light gradient strip with a hairline base */
+    fb_fill_rounded_gradient(cx, cy, cw, 34, 6, COL(241, 245, 249), COL(203, 213, 225));
+    fb_fill_rect(cx, cy + 34, cw, 1, COL(203, 213, 225));
     const char *path = files_depth ? files_dir : "Sky OS";
-    dtext(cx + 12, cy + 11, path, COL(30, 41, 59), 1, cx, cw);
-    dtext(cx + cw - 62, cy + 11, "SkyFS", COL(100, 116, 139), 1, cx, cw);
+    dtext(cx + 12, cy + 12, path, COL(15, 23, 42), 1, cx, cw);
+    dtext(cx + cw - 62, cy + 12, "SkyFS", COL(100, 116, 139), 1, cx, cw);
 
     int n = 0;
     const FEntry *entries = files_entries(&n);
@@ -402,18 +609,32 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         int is_parent = idx < 0;
         const char *name = is_parent ? ".." : entries[idx].name;
         int folder = is_parent ? 1 : entries[idx].folder;
-        uint32_t rowbg = ((files_row_count % 2) == 0) ? COL(255, 255, 255) : COL(241, 245, 249);
-        fb_fill_rect(cx + 8, y + 2, cw - 16, 26, rowbg);
+        /* row card: white on even rows, faint slate on odd */
+        int card_y = y + 3;
+        fb_fill_rounded(cx + 8, card_y, cw - 16, 24, 8,
+                        (files_row_count % 2) == 0 ? COL(255, 255, 255) : COL(241, 245, 249));
+        fb_fill_rect(cx + 16, card_y + 23, cw - 32, 1, COL(226, 232, 240));
         if (folder) {
-            fb_fill_rect(cx + 16, y + 10, 20, 13, COL(245, 158, 11));
-            fb_fill_rect(cx + 16, y + 7, 9, 5, COL(245, 158, 11));
+            /* folder glyph: amber tab + gradient body */
+            fb_fill_rounded(cx + 15, card_y + 5, 10, 6, 2, COL(217, 119, 6));
+            fb_fill_rounded_gradient(cx + 14, card_y + 8, 22, 13, 3, COL(251, 191, 36), COL(245, 158, 11));
+            fb_fill_rect(cx + 17, card_y + 11, 16, 2, COL(255, 255, 255));
         } else {
-            fb_fill_rect(cx + 18, y + 8, 16, 17, COL(148, 163, 184));
-            fb_fill_rect(cx + 28, y + 8, 6, 6, COL(226, 232, 240));
+            /* file glyph: white page, folded corner, text lines */
+            fb_fill_rounded(cx + 16, card_y + 4, 18, 16, 2, COL(203, 213, 225));
+            fb_fill_rounded(cx + 17, card_y + 5, 16, 14, 2, COL(255, 255, 255));
+            fb_fill_rect(cx + 27, card_y + 5, 6, 5, COL(148, 163, 184));
+            fb_fill_rect(cx + 20, card_y + 11, 10, 2, COL(148, 163, 184));
+            fb_fill_rect(cx + 20, card_y + 15, 7, 2, COL(148, 163, 184));
         }
-        dtext(cx + 46, y + 10, name, COL(30, 41, 59), 1, cx, cw);
+        dtext(cx + 46, card_y + 8, name, COL(15, 23, 42), 1, cx, cw);
+        /* kind pill, right-aligned */
         const char *kind = folder ? "Folder" : "File";
-        dtext(cx + cw - 64, y + 10, kind, COL(100, 116, 139), 1, cx, cw);
+        int kw = fb_text_width(kind, 1);
+        int kx = cx + cw - 18 - kw - 14;
+        fb_fill_rounded(kx, card_y + 5, kw + 14, 14, 7,
+                        folder ? COL(254, 243, 199) : COL(241, 245, 249));
+        fb_draw_text(kx + 7, card_y + 8, kind, folder ? COL(146, 64, 14) : COL(100, 116, 139), 1);
         if (files_row_count < 24) {
             files_row_y[files_row_count] = y;
             files_row_h[files_row_count] = 30;
@@ -608,29 +829,63 @@ static void ai_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
     int input_h = 40;
-    int maxlines = (ch - input_h - 20) / 11;
+    int pitch = 26;
+    int maxlines = (ch - input_h - 28) / pitch;
     if (maxlines < 1) maxlines = 1;
     int start = ai_count - maxlines;
     if (start < 0) start = 0;
-    int y = cy + 12;
+    int y = cy + 14;
     for (int i = start; i < ai_count; i++) {
         const char *line = &ai_lines[(size_t)i * AI_LINE_W];
-        uint32_t col = COL(51, 65, 85);
-        if (line[0] == 'Y' && line[2] == 'u') col = COL(29, 78, 216);       /* You: */
-        else if (line[0] == 'S') col = COL(3, 105, 161);                    /* Sky AI: */
-        dtext(cx + 14, y, line, col, 1, cx, cw);
-        y += 11;
+        int is_user = line[0] == 'Y' && line[1] == 'o' && line[2] == 'u' && line[3] == ':';
+        int is_ai = line[0] == 'S' && line[1] == 'k' && line[2] == 'y' && line[6] == ':';
+        const char *text = line;
+        if (is_user) text = line + 4;
+        else if (is_ai) text = line + 8;
+        while (*text == ' ') text++;
+        if (text[0] != '\0') {
+            /* truncate to the bubble budget, with an ellipsis */
+            char buf[AI_LINE_W];
+            int maxw = cw - 120;
+            if (maxw < 40) maxw = 40;
+            int n = 0;
+            while (text[n] && n < AI_LINE_W - 2 && (n + 1) * 8 <= maxw) { buf[n] = text[n]; n++; }
+            if (text[n] != '\0' && n > 1) { buf[n - 1] = '.'; buf[n] = '.'; n++; }
+            buf[n] = '\0';
+            int tw = fb_text_width(buf, 1);
+            int bh = 20;
+            if (is_user) {
+                /* right-aligned accent gradient bubble */
+                int bx = cx + cw - 14 - tw - 20;
+                fb_fill_rounded_gradient(bx, y, tw + 20, bh, 10,
+                                         lerp_color(g_accent, COL(255, 255, 255), 28),
+                                         lerp_color(g_accent, COL(0, 0, 0), 12));
+                fb_draw_text(bx + 10, y + 6, buf, COL(255, 255, 255), 1);
+            } else if (is_ai) {
+                /* sparkle avatar + white bubble with a hairline base */
+                draw_sparkle(cx + 22, y + 10, 8, g_accent);
+                int bx = cx + 38;
+                fb_fill_rounded(bx, y, tw + 20, bh, 10, COL(255, 255, 255));
+                fb_fill_rect(bx + 10, y + bh - 1, tw, 1, COL(226, 232, 240));
+                fb_draw_text(bx + 10, y + 6, buf, COL(15, 23, 42), 1);
+            } else {
+                draw_text_centered(cx + cw / 2, y + 6, buf, COL(100, 116, 139), 1);
+            }
+        }
+        y += pitch;
     }
-    /* input field */
+    /* input pill with a soft shadow edge and a send sparkle */
     int iy = cy + ch - input_h - 10;
-    fb_fill_rounded(cx + 12, iy, cw - 24, input_h - 8, 10, COL(255, 255, 255));
+    fb_fill_rounded(cx + 12, iy + 3, cw - 24, input_h - 2, 14, COL(203, 213, 225));
+    fb_fill_rounded(cx + 12, iy, cw - 24, input_h - 8, 14, COL(255, 255, 255));
     fb_fill_rounded(cx + 12, iy, cw - 24, 3, 1, g_accent);
+    draw_sparkle(cx + cw - 36, iy + 16, 7, g_accent);
     if (ai_input_len == 0) {
         dtext(cx + 22, iy + 11, "Ask Sky AI... (Enter to send)", COL(148, 163, 184), 1, cx, cw);
     } else {
         dtext(cx + 22, iy + 11, ai_input, COL(15, 23, 42), 1, cx, cw);
         int curx = cx + 22 + ai_input_len * 8;
-        if (g_blink && curx + 8 <= cx + cw - 16) fb_fill_rect(curx + 1, iy + 10, 7, 11, g_accent);
+        if (g_blink && curx + 8 <= cx + cw - 52) fb_fill_rect(curx + 1, iy + 10, 7, 11, g_accent);
     }
 }
 
@@ -721,35 +976,57 @@ static void paint_stroke_to(int mx, int my) {
 static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
     paint_ensure();
     fb_fill_rect(cx, cy, cw, ch, COL(226, 232, 240));
-    dtext(cx + 14, cy + 8, "Palette", COL(71, 85, 105), 1, cx, cw);
+    /* toolbar panel behind the controls */
+    fb_fill_rounded_gradient(cx + 8, cy + 5, cw - 16, 42, 10, COL(248, 250, 252), COL(203, 213, 225));
+    fb_fill_rect(cx + 12, cy + 46, cw - 24, 1, COL(203, 213, 225));
+    dtext(cx + 16, cy + 8, "Palette", COL(71, 85, 105), 1, cx, cw);
     for (int i = 0; i < 10; i++) {
         int x, y;
         paint_palette_rect(w, i, &x, &y);
-        if (i == paint_selected) fb_fill_rounded(x - 3, y - 3, 32, 32, 9, COL(15, 23, 42));
+        if (i == paint_selected) {
+            /* white halo + dark ring around the active swatch */
+            fb_fill_rounded(x - 4, y - 4, 34, 34, 11, COL(255, 255, 255));
+            fb_fill_rounded(x - 2, y - 2, 30, 30, 9, COL(15, 23, 42));
+        }
         fb_fill_rounded(x, y, 26, 26, 7, PAINT_COLORS[i]);
+        /* gloss */
+        fb_fill_rounded(x + 3, y + 3, 20, 8, 4, COL(255, 255, 255));
     }
-    /* brush size buttons */
+    /* brush size buttons: white card, dot in the active colour */
     for (int i = 0; i < 3; i++) {
         int bx, by;
         paint_size_center(w, i, &bx, &by);
         int r = PAINT_SIZES[i];
-        if (PAINT_SIZES[i] == paint_brush) fb_fill_rounded(bx - 16, by - 16, 32, 32, 9, COL(255, 255, 255));
-        for (int dy = -r; dy <= r; dy++) {
-            int half = isqrt_int(r * r - dy * dy);
-            fb_fill_rect(bx - half, by + dy, 2 * half + 1, 1, COL(15, 23, 42));
-        }
+        if (PAINT_SIZES[i] == paint_brush)
+            fb_fill_rounded(bx - 16, by - 16, 32, 32, 10, COL(255, 255, 255));
+        fb_fill_circle(bx, by, r, paint_color);
     }
-    /* clear button */
+    /* clear button: gradient rose pill */
     int cbx = cx + cw - 92, cby = cy + 10;
-    fb_fill_rounded(cbx, cby, 80, 28, 8, COL(225, 29, 72));
+    fb_fill_rounded_gradient(cbx, cby, 80, 28, 10, COL(251, 113, 133), COL(225, 29, 72));
+    fb_fill_rounded(cbx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
     dtext(cbx + 22, cby + 10, "Clear", COL(255, 255, 255), 1, cx, cw);
-    /* canvas */
+    /* canvas with a soft shadow frame */
     int ox, oy;
     paint_canvas_origin(w, &ox, &oy);
-    fb_fill_rect(ox - 3, oy - 3, PAINT_W + 6, PAINT_H + 6, COL(148, 163, 184));
-    for (int yy = 0; yy < PAINT_H; yy++) {
-        const uint32_t *row = &paint_canvas[yy * PAINT_W];
-        for (int xx = 0; xx < PAINT_W; xx++) fb_putpixel(ox + xx, oy + yy, row[xx]);
+    draw_soft_shadow(ox - 3, oy - 3, PAINT_W + 6, PAINT_H + 6, 6);
+    fb_fill_rounded(ox - 3, oy - 3, PAINT_W + 6, PAINT_H + 6, 4, COL(148, 163, 184));
+    {
+        const framebuffer_t *fb = fb_info();
+        int dx0 = ox, dy0 = oy, sx0 = 0, sy0 = 0;
+        if (dx0 < cx) { sx0 = cx - dx0; dx0 = cx; }
+        if (dy0 < cy) { sy0 = cy - dy0; dy0 = cy; }
+        int cwid = PAINT_W - sx0;
+        if (dx0 + cwid > cx + cw) cwid = cx + cw - dx0;
+        int chgt = PAINT_H - sy0;
+        if (dy0 + chgt > cy + ch) chgt = cy + ch - dy0;
+        if (cwid > 0 && chgt > 0) {
+            for (int yy2 = 0; yy2 < chgt; yy2++) {
+                volatile uint32_t *dst = &fb->pixels[(dy0 + yy2) * fb->pitch_pixels + dx0];
+                const uint32_t *src = &paint_canvas[(sy0 + yy2) * PAINT_W + sx0];
+                for (int xx2 = 0; xx2 < cwid; xx2++) dst[xx2] = src[xx2];
+            }
+        }
     }
 }
 
@@ -814,10 +1091,13 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
     int y = cy + 14;
-    dtext(cx + 16, y, "CPU HISTORY", COL(71, 85, 105), 1, cx, cw);
+    draw_text_tracked(cx + 16, y, "CPU HISTORY", COL(71, 85, 105), 1, 2);
     y += 16;
     int gw = cw - 32, gh = 84;
-    fb_fill_rect(cx + 16, y, gw, gh, COL(15, 23, 42));
+    /* dark rounded graph panel with quarter gridlines */
+    fb_fill_rounded(cx + 16, y, gw, gh, 10, COL(15, 23, 42));
+    for (int gp = 25; gp <= 75; gp += 25)
+        fb_fill_rect(cx + 20, y + gh * gp / 100, gw - 8, 1, COL(51, 65, 85));
     int bw = gw / 90;
     if (bw < 1) bw = 1;
     for (int i = 0; i < cpu_hist_n; i++) {
@@ -825,23 +1105,29 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
         uint32_t col = v > 75 ? COL(239, 68, 68) : (v > 45 ? COL(245, 158, 11) : COL(52, 211, 153));
         int bh = v * gh / 100;
         if (bh < 1) bh = 1;
-        fb_fill_rect(cx + 16 + i * bw, y + gh - bh, bw > 1 ? bw - 1 : 1, bh, col);
+        fb_fill_rect(cx + 16 + i * bw, y + gh - bh - 2, bw > 1 ? bw - 1 : 1, bh, col);
     }
-    y += gh + 14;
+    /* baseline */
+    fb_fill_rect(cx + 20, y + gh - 3, gw - 8, 1, COL(100, 116, 139));
+    y += gh + 16;
 
-    char buf[64];
-    kstrcpy(buf, "CPU load: ");
-    int bl = (int)kstrlen(buf);
-    fmt_u32(buf + bl, (unsigned)cpu_load);
-    kstrcat(buf, "%");
-    dtext(cx + 16, y, buf, COL(15, 23, 42), 1, cx, cw);
-    y += 18;
+    /* CPU load readout at double size */
+    fb_draw_text(cx + 16, y, "CPU", COL(15, 23, 42), 2);
+    char pct[16];
+    pct[0] = '\0';
+    { char tmp[16]; fmt_u32(tmp, (unsigned)cpu_load); kstrcat(pct, tmp); }
+    kstrcat(pct, "%");
+    fb_draw_text(cx + 16 + fb_text_width("CPU ", 2), y, pct,
+                 cpu_load > 75 ? COL(220, 38, 38) : COL(15, 23, 42), 2);
+    y += 30;
 
     /* memory bar (fixed accounting for the 128 KiB kernel stack + BSS map) */
     dtext(cx + 16, y, "Guest RAM in use: kernel + framebuffer", COL(71, 85, 105), 1, cx, cw);
     y += 14;
     fb_fill_rounded(cx + 16, y, cw - 32, 16, 8, COL(226, 232, 240));
-    fb_fill_rounded(cx + 16, y, (cw - 32) * 37 / 100, 16, 8, COL(56, 189, 248));
+    fb_fill_rounded_gradient(cx + 16, y, (cw - 32) * 37 / 100, 16, 8,
+                             lerp_color(g_accent, COL(255, 255, 255), 25),
+                             lerp_color(g_accent, COL(0, 0, 0), 10));
     y += 28;
 
     /* uptime + clock */
@@ -860,17 +1146,20 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
     dtext(cx + 16, y, up, COL(30, 41, 59), 1, cx, cw);
     y += 26;
 
-    dtext(cx + 16, y, "PROCESSES (WINDOWS)", COL(71, 85, 105), 1, cx, cw);
+    draw_text_tracked(cx + 16, y, "PROCESSES (WINDOWS)", COL(71, 85, 105), 1, 2);
     y += 16;
     for (int i = 0; i < APP_COUNT; i++) {
         if (!g_windows[i].used) continue;
-        char pl[96];
-        pl[0] = '\0';
-        kstrcat(pl, APPS[i].name);
-        kstrcat(pl, g_windows[i].minimized ? "  [minimized]" : "  [running]");
-        if (focused_type() == i) kstrcat(pl, "  [focused]");
-        dtext(cx + 16, y, pl, COL(30, 41, 59), 1, cx, cw);
-        y += 14;
+        /* mini app tile + name, status pill at right */
+        draw_app_icon_tile(cx + 16, y - 2, 16, i);
+        dtext(cx + 40, y + 2, APPS[i].name, COL(15, 23, 42), 1, cx, cw);
+        const char *st = g_windows[i].minimized ? "minimized" : "running";
+        if (focused_type() == i) st = "focused";
+        int sw = fb_text_width(st, 1);
+        int sx = cx + cw - 16 - sw - 14;
+        fb_fill_rounded(sx, y - 1, sw + 14, 14, 7, COL(226, 232, 240));
+        fb_draw_text(sx + 7, y + 2, st, COL(71, 85, 105), 1);
+        y += 18;
         if (y > cy + ch - 16) break;
     }
 }
@@ -891,16 +1180,17 @@ static const uint32_t ACCENTS[5] = {
 
 static void settings_draw(Window *w, int cx, int cy, int cw, int ch) {
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
-    dtext(cx + 18, cy + 14, "Appearance", COL(15, 23, 42), 1, cx, cw);
+    draw_text_tracked(cx + 18, cy + 14, "APPEARANCE", COL(15, 23, 42), 1, 2);
     dtext(cx + 18, cy + 34, "Wallpaper theme", COL(71, 85, 105), 1, cx, cw);
     for (int i = 0; i < 4; i++) {
         int x, y, rw, rh;
         settings_theme_rect(w, i, &x, &y, &rw, &rh);
         if (i == theme_idx) fb_fill_rounded(x - 3, y - 3, rw + 6, rh + 6, 12, g_accent);
-        for (int row = 0; row < rh; row += 4) {
-            uint32_t c = lerp_color(THEMES[i].top, THEMES[i].bot, row * 255 / rh);
-            fb_fill_rect(x, y + row, rw, 4, c);
-        }
+        /* card preview: the theme's own gradient with a sparkle */
+        fb_fill_rounded_gradient(x, y, rw, rh, 10,
+                                 lerp_color(THEMES[i].top, COL(255, 255, 255), 16), THEMES[i].bot);
+        fb_fill_rounded(x + 4, y + 4, rw - 8, 10, 5, COL(255, 255, 255));
+        draw_sparkle(x + rw - 16, y + 18, 6, COL(255, 255, 255));
         dtext(x + 8, y + rh + 8, THEMES[i].name, COL(30, 41, 59), 1, cx, cw);
     }
 
@@ -910,23 +1200,33 @@ static void settings_draw(Window *w, int cx, int cy, int cw, int ch) {
         int x = cx + 18 + i * 52, yy = ay + 20;
         if (ACCENTS[i] == g_accent) fb_fill_rounded(x - 3, yy - 3, 40, 40, 12, COL(15, 23, 42));
         fb_fill_rounded(x, yy, 34, 34, 10, ACCENTS[i]);
+        fb_fill_rounded(x + 4, yy + 4, 26, 9, 4, COL(255, 255, 255));
     }
 
     int ty = cy + 258;
     dtext(cx + 18, ty + 6, "Window shadows", COL(71, 85, 105), 1, cx, cw);
     int tx = cx + 190, tw = 58, th = 28;
-    fb_fill_rounded(tx, ty, tw, th, 14, g_shadows ? g_accent : COL(203, 213, 225));
+    if (g_shadows) {
+        fb_fill_rounded_gradient(tx, ty, tw, th, 14,
+                                 lerp_color(g_accent, COL(255, 255, 255), 25),
+                                 lerp_color(g_accent, COL(0, 0, 0), 10));
+    } else {
+        fb_fill_rounded(tx, ty, tw, th, 14, COL(203, 213, 225));
+    }
     fb_fill_rounded(g_shadows ? tx + tw - 24 : tx + 4, ty + 4, 20, 20, 10, COL(255, 255, 255));
 
     int dy2 = cy + 316;
     dtext(cx + 18, dy2, "Display", COL(71, 85, 105), 1, cx, cw);
+    /* info card behind the display lines */
+    fb_fill_rounded(cx + 18, dy2 + 14, cw - 36, 48, 10, COL(255, 255, 255));
+    fb_fill_rect(cx + 28, dy2 + 61, cw - 56, 1, COL(241, 245, 249));
     const framebuffer_t *fb = fb_info();
     char line[96];
     line[0] = '\0';
     kstrcat(line, "Bochs VBE ");
     { char tmp[16]; fmt_u32(tmp, (unsigned)fb->width); kstrcat(line, tmp); kstrcat(line, "x"); fmt_u32(tmp, (unsigned)fb->height); kstrcat(line, tmp); kstrcat(line, "x32 @ 0x"); fmt_u32(tmp, fb->base); kstrcat(line, tmp); }
-    dtext(cx + 18, dy2 + 18, line, COL(30, 41, 59), 1, cx, cw);
-    dtext(cx + 18, dy2 + 36, "PS/2 keyboard + mouse, COM1 serial console", COL(30, 41, 59), 1, cx, cw);
+    dtext(cx + 28, dy2 + 22, line, COL(30, 41, 59), 1, cx, cw);
+    dtext(cx + 28, dy2 + 40, "PS/2 keyboard + mouse, COM1 serial console", COL(30, 41, 59), 1, cx, cw);
 }
 
 static void settings_click(int mx, int my) {
@@ -963,11 +1263,15 @@ static void about_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
     int midx = cx + cw / 2;
-    draw_diamond(midx, cy + 58, 26, g_accent);
-    draw_diamond(midx, cy + 58, 15, COL(255, 255, 255));
+    /* sparkle logo with a soft accent halo */
+    fb_blend_circle_soft(midx, cy + 58, 54, g_accent, 40);
+    draw_sparkle(midx, cy + 58, 26, g_accent);
+    draw_sparkle(midx, cy + 58, 13, lerp_color(g_accent, COL(255, 255, 255), 55));
+    draw_sparkle(midx + 40, cy + 34, 7, g_accent);
+    draw_sparkle(midx - 38, cy + 44, 5, lerp_color(g_accent, COL(255, 255, 255), 30));
     draw_text_centered(midx, cy + 104, "Sky OS", COL(15, 23, 42), 3);
-    draw_text_centered(midx, cy + 136, "1.0  A U R O R A", COL(71, 85, 105), 1);
-    int y = cy + 178;
+    draw_text_centered_tracked(midx, cy + 138, "1.0  AURORA", COL(71, 85, 105), 1, 2);
+    /* spec card with hairline dividers */
     const char *lines[] = {
         "Native freestanding x86_32 kernel (SkyKernel 1.0)",
         "Boots on hardware and in QEMU from sky.img",
@@ -976,11 +1280,21 @@ static void about_draw(Window *w, int cx, int cy, int cw, int ch) {
         "Desktop: window manager + 7 native apps + Sky AI",
         "The OS that listens - on real hardware, not a browser.",
     };
+    int cardy = cy + 166;
+    int cardw = cw - 48;
+    if (cardw > 580) cardw = 580;
+    int cardh = 6 * 16 + 14;
+    draw_soft_shadow(midx - cardw / 2, cardy, cardw, cardh, 12);
+    fb_fill_rounded(midx - cardw / 2, cardy, cardw, cardh, 12, COL(255, 255, 255));
+    int y = cardy + 13;
     for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
         draw_text_centered(midx, y, lines[i], COL(51, 65, 85), 1);
+        if (i + 1 < sizeof(lines) / sizeof(lines[0]))
+            fb_fill_rect(midx - cardw / 2 + 18, y + 13, cardw - 36, 1, COL(241, 245, 249));
         y += 16;
     }
-    (void)ch;
+    /* footer */
+    draw_text_centered_tracked(midx, cy + ch - 24, "NATIVE KERNEL - NO WEB", COL(100, 116, 139), 1, 2);
 }
 
 /* ── app dispatch ── */
@@ -1008,23 +1322,57 @@ static void app_content_click(int type, int mx, int my) {
 /* ── scene rendering ── */
 static void draw_wallpaper(void) {
     const Theme *th = &THEMES[theme_idx];
-    for (int y = 0; y < g_fh; y++) {
-        uint32_t c = lerp_color(th->top, th->bot, y * 255 / (g_fh > 1 ? g_fh - 1 : 1));
-        fb_fill_rect(0, y, g_fw, 1, c);
+    int w = g_fw, h = g_fh;
+    uint32_t mid = lerp_color(th->top, th->glow, 35);
+    for (int y = 0; y < h; y++) {
+        int tt = y * 100 / (h > 1 ? h - 1 : 1);
+        uint32_t c = tt < 55 ? lerp_color(th->top, mid, tt * 255 / 55)
+                             : lerp_color(mid, th->bot, (tt - 55) * 255 / 45);
+        fb_fill_rect(0, y, w, 1, c);
     }
-    /* soft aurora glows */
-    static const int gx[3] = { 78, 16, 54 };  /* % of width  */
-    static const int gy[3] = { 16, 66, 30 };  /* % of height */
-    static const int gr[3] = { 150, 190, 90 };
-    for (int i = 0; i < 3; i++) {
-        int ccx = g_fw * gx[i] / 100;
-        int ccy = g_fh * gy[i] / 100;
-        int r = gr[i];
-        for (int dy = -r; dy <= r; dy += 3) {
-            int half = isqrt_int(r * r - dy * dy);
-            fb_blend_rect(ccx - half, ccy + dy, 2 * half, 3, th->glow, 34);
+    fb_blend_circle_soft((int)(w * 0.72), (int)(h * 0.20), (int)(w * 0.15), th->accent, 72);
+    fb_blend_circle_soft((int)(w * 0.14), (int)(h * 0.64), (int)(w * 0.19), th->glow, 56);
+    int moonx = (int)(w * 0.85), moony = (int)(h * 0.27), moonr = h / 24;
+    if (moonr > 4) {
+        fb_blend_circle_soft(moonx, moony, moonr * 3, COL(255, 255, 255), 24);
+        fb_fill_circle(moonx, moony, moonr, COL(241, 245, 249));
+        fb_fill_circle(moonx - moonr / 3, moony - moonr / 4, moonr / 4, COL(203, 213, 225));
+        fb_fill_circle(moonx + moonr / 4, moony + moonr / 3, moonr / 5, COL(203, 213, 225));
+        uint32_t s = 0x1234567u;
+        for (int sk = 0; sk < th->stars; sk++) {
+            s = s * 1664525u + 1013904223u;
+            int sx = (int)((s >> 16) % (uint32_t)w);
+            s = s * 1664525u + 1013904223u;
+            int sy = (int)((s >> 16) % (uint32_t)(h * 3 / 5));
+            fb_fill_rect(sx, sy, 2, 2, COL(226, 232, 240));
+            if ((sk & 7) == 0) fb_fill_rect(sx - 1, sy + 1, 4, 1, COL(148, 163, 184));
         }
     }
+    int ridges[3] = { (int)(h * 0.80), (int)(h * 0.87), (int)(h * 0.93) };
+    for (int ri = 0; ri < 3; ri++) {
+        uint32_t rc = lerp_color(th->ridge, COL(0, 0, 0), ri * 22);
+        int run_x = 0, run_top = -1;
+        for (int x = 0; x <= w; x++) {
+            int ytop = h;
+            if (x < w) {
+                int p1 = ((x >> 3) + ri * 57) & 63;
+                int w1 = p1 < 32 ? p1 : 63 - p1;              /* 0..31, period 512px */
+                int p2 = ((x >> 2) + ri * 29) & 31;
+                int w2 = p2 < 16 ? p2 : 31 - p2;              /* 0..15, period 128px */
+                int off = (w1 * 36 / 31) - 18 + (w2 * 12 / 15) - 6;
+                ytop = ridges[ri] + off;
+                if (ytop < 0) ytop = 0;
+                if (ytop > h) ytop = h;
+            }
+            if (ytop != run_top) {
+                if (run_top >= 0 && run_top < h)
+                    fb_fill_rect(run_x, run_top, x - run_x, h - run_top, rc);
+                run_x = x;
+                run_top = ytop;
+            }
+        }
+    }
+    draw_text_shadow(w - 150, h - TASKBAR_H - 26, "SKY OS", COL(226, 232, 240), 1);
 }
 
 static void icon_rect(int i, int *x, int *y) {
@@ -1032,42 +1380,73 @@ static void icon_rect(int i, int *x, int *y) {
     *y = 20 + i * 92;
 }
 
+static void clock_string(char *dst, int with_date);
+
+static void draw_desktop_widget(void) {
+    char tb[16], db[16];
+    clock_string(tb, 0);
+    clock_string(db, 1);
+    char date[11];
+    for (int i = 0; i < 10; i++) date[i] = db[i];
+    date[10] = '\0';
+    int wx = g_fw - 300, wy = 26, ww = 274, wh = 118;
+    if (wx < 200) return;
+    draw_soft_shadow(wx, wy, ww, wh, 18);
+    fb_blend_rounded(wx, wy, ww, wh, 18, COL(2, 6, 23), 150);
+    fb_fill_rounded(wx + 2, wy + 2, ww - 4, 2, 1, COL(125, 211, 252));
+    draw_text_tracked(wx + 20, wy + 16, "SKY OS 1.0", COL(125, 211, 252), 1, 2);
+    fb_draw_text(wx + 20, wy + 34, tb, COL(248, 250, 252), 3);
+    fb_draw_text(wx + 20, wy + 66, date, COL(148, 163, 184), 1);
+    uint32_t up = timer_uptime_s();
+    char ub[8];
+    fmt_u32(ub, up);
+    char upstr[24] = "up ";
+    for (int i = 0; ub[i]; i++) { upstr[3 + i] = ub[i]; upstr[4 + i] = '\0'; }
+    kstrcat(upstr, "s");
+    int ux = wx + ww - 20 - fb_text_width(upstr, 1);
+    fb_draw_text(ux, wy + 66, upstr, COL(100, 116, 139), 1);
+    draw_sparkle(wx + ww - 30, wy + 28, 9, COL(125, 211, 252));
+}
+
 static void draw_desktop_icons(void) {
     for (int i = 0; i < APP_COUNT; i++) {
         int x, y;
         icon_rect(i, &x, &y);
         if (y + 80 > g_fh - TASKBAR_H) break;
-        uint32_t col = APPS[i].color;
-        fb_fill_rounded(x, y, 56, 56, 13, col);
-        fb_fill_rounded(x + 5, y + 5, 46, 18, 8, lerp_color(col, COL(255, 255, 255), 70));
-        int tw = fb_text_width(APPS[i].mono, 2);
-        fb_draw_text(x + (56 - tw) / 2, y + 20, APPS[i].mono, COL(255, 255, 255), 2);
+        draw_soft_shadow(x - 3, y - 3, 56, 56, 13);
+        draw_app_icon_tile(x, y, 56, i);
         if (g_windows[i].used) {
-            fb_fill_rounded(x + 22, y + 80, 12, 4, 2, COL(255, 255, 255));
+            fb_fill_rounded(x + 22, y + 58, 12, 4, 2, COL(255, 255, 255));
         }
-        /* label with a soft shadow for readability */
-        int lw = fb_text_width(APPS[i].name, 1);
-        int lx = x + 28 - lw / 2;
-        fb_draw_text(lx + 1, y + 63, APPS[i].name, COL(10, 14, 28), 1);
-        fb_draw_text(lx, y + 62, APPS[i].name, COL(255, 255, 255), 1);
+        int tw = fb_text_width(APPS[i].name, 1);
+        int lx = x + 28 - tw / 2;
+        fb_blend_rounded(lx - 8, y + 70, tw + 16, 16, 8, COL(2, 6, 23), 120);
+        draw_text_shadow(lx, y + 74, APPS[i].name, COL(255, 255, 255), 1);
     }
 }
 
 static void draw_window(Window *w) {
     int focused = focused_type() == w->type;
     int x = w->x, y = w->y, ww = w->w, hh = w->h;
-    if (g_shadows) fb_blend_rect(x + 9, y + 11, ww, hh, COL(2, 6, 23), 80);
-    /* border + body */
+    draw_soft_shadow(x, y, ww, hh, 12);
     fb_fill_rounded(x - 1, y - 1, ww + 2, hh + 2, 13, focused ? g_accent : COL(100, 116, 139));
     fb_fill_rounded(x, y, ww, hh, 12, COL(248, 250, 252));
-    /* titlebar */
-    uint32_t tcol = focused ? lerp_color(g_accent, COL(0, 0, 0), 55) : COL(100, 116, 139);
-    fb_fill_rounded(x, y, ww, TITLE_H, 12, tcol);
-    fb_fill_rect(x, y + TITLE_H - 12, ww, 12, tcol);
-    fb_fill_rounded(x + 12, y + 10, 14, 14, 4, APPS[w->type].color);
-    dtext(x + 34, y + 12, APPS[w->type].name, COL(255, 255, 255), 1, x, ww);
+    uint32_t t_top = focused ? lerp_color(g_accent, COL(255, 255, 255), 22) : COL(148, 163, 184);
+    uint32_t t_bot = focused ? lerp_color(g_accent, COL(0, 0, 0), 34) : COL(100, 116, 139);
+    fb_fill_rounded_gradient(x, y, ww, TITLE_H, 12, t_top, t_bot);
+    fb_fill_rect(x, y + TITLE_H - 12, ww, 12, t_bot);
+    draw_app_icon_tile(x + 10, y + 8, 18, w->type);
+    char title[40];
+    int ti = 0;
+    for (const char *sp = APPS[w->type].name; *sp && ti < 38; sp++) {
+        char ch = *sp;
+        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+        title[ti++] = ch;
+    }
+    title[ti] = '\0';
+    draw_text_shadow(x + 36, y + 13, title, COL(255, 255, 255), 1);
+    fb_fill_rect(x + 2, y + TITLE_H, ww - 4, 1, COL(203, 213, 225));
 
-    /* window buttons: minimize / maximize / close */
     struct { int off; uint32_t col; } btns[3] = {
         { 80, COL(100, 116, 139) }, { 54, COL(100, 116, 139) }, { 28, COL(225, 29, 72) }
     };
@@ -1075,18 +1454,17 @@ static void draw_window(Window *w) {
         int bx = x + ww - btns[i].off;
         int by = y + 8;
         fb_fill_rounded(bx, by, 18, 18, 6, btns[i].col);
-        if (i == 0) {        /* minimize: dash */
+        fb_fill_rounded(bx + 2, by + 2, 14, 6, 3, COL(255, 255, 255));
+        if (i == 0) {
             fb_fill_rect(bx + 4, by + 8, 10, 3, COL(255, 255, 255));
-        } else if (i == 1) { /* maximize: square outline */
+        } else if (i == 1) {
             fb_fill_rect(bx + 4, by + 4, 10, 2, COL(255, 255, 255));
             fb_fill_rect(bx + 4, by + 12, 10, 2, COL(255, 255, 255));
             fb_fill_rect(bx + 4, by + 4, 2, 10, COL(255, 255, 255));
             fb_fill_rect(bx + 12, by + 4, 2, 10, COL(255, 255, 255));
-        } else {             /* close: X */
-            for (int d = 0; d < 9; d++) {
-                fb_putpixel(bx + 5 + d, by + 5 + d, COL(255, 255, 255));
-                fb_putpixel(bx + 5 + d, by + 13 - d, COL(255, 255, 255));
-            }
+        } else {
+            draw_line(bx + 5, by + 5, bx + 13, by + 13, COL(255, 255, 255), 2);
+            draw_line(bx + 5, by + 13, bx + 13, by + 5, COL(255, 255, 255), 2);
         }
     }
 
@@ -1113,15 +1491,14 @@ static void draw_clock_region(void) {
     int w = 190;
     int x = g_fw - w;
     int y = g_fh - TASKBAR_H;
-    fb_fill_rect(x, y, w, TASKBAR_H, COL(9, 13, 26));
-    fb_fill_rect(x, y, w, 2, g_accent);
+    fb_fill_rect(x + 6, y + 6, w - 12, TASKBAR_H - 12, COL(9, 13, 26));
+    fb_fill_rect(x + 6, y + 8, 1, TASKBAR_H - 16, COL(51, 65, 85));
     char tb[32];
     clock_string(tb, 0);
     int tw = fb_text_width(tb, 1);
     fb_draw_text(g_fw - 14 - tw, y + 8, tb, COL(226, 232, 240), 1);
     char db[32];
     clock_string(db, 1);
-    /* date part only (first 10 chars) */
     char date[11];
     for (int i = 0; i < 10; i++) date[i] = db[i];
     date[10] = '\0';
@@ -1131,31 +1508,44 @@ static void draw_clock_region(void) {
 
 static void draw_taskbar(void) {
     int y = g_fh - TASKBAR_H;
+    const Theme *th = &THEMES[theme_idx];
     fb_fill_rect(0, y, g_fw, TASKBAR_H, COL(9, 13, 26));
-    fb_fill_rect(0, y, g_fw, 2, g_accent);
-    /* Sky start button */
-    fb_fill_rounded(12, y + 8, 96, 28, 9, g_accent);
-    draw_diamond(30, y + 22, 7, COL(255, 255, 255));
-    fb_draw_text(46, y + 18, "Sky", COL(255, 255, 255), 1);
-    /* running app buttons */
-    int bx = 120;
+    fb_blend_rect(0, y, g_fw, TASKBAR_H, th->bot, 70);
+    fb_fill_rounded_gradient(0, y, g_fw, 3, 1, lerp_color(g_accent, COL(255, 255, 255), 30), g_accent);
+    fb_fill_rect(0, y + 3, g_fw, 1, lerp_color(g_accent, COL(0, 0, 0), 45));
+    fb_fill_rounded_gradient(12, y + 8, 104, 28, 14,
+                             lerp_color(g_accent, COL(255, 255, 255), 26),
+                             lerp_color(g_accent, COL(0, 0, 0), 22));
+    draw_sparkle(30, y + 22, 7, COL(255, 255, 255));
+    fb_draw_text(44, y + 18, "Sky", COL(255, 255, 255), 1);
+    int bx = 128;
     for (int zi = 0; zi < g_zcount; zi++) {
-        int t = g_zorder[zi];
-        if (!g_windows[t].used) continue;
-        uint32_t col = (focused_type() == t) ? g_accent : COL(30, 41, 59);
-        fb_fill_rounded(bx, y + 8, 132, 28, 8, col);
-        fb_fill_rounded(bx + 10, y + 17, 11, 11, 3, APPS[t].color);
-        uint32_t tc = g_windows[t].minimized ? COL(148, 163, 184) : COL(255, 255, 255);
-        dtext(bx + 27, y + 18, APPS[t].name, tc, 1, bx, 132);
+        int tt = g_zorder[zi];
+        if (!g_windows[tt].used) continue;
+        uint32_t base = APPS[tt].color;
+        if (focused_type() == tt) {
+            fb_fill_rounded_gradient(bx, y + 8, 132, 28, 9,
+                                     lerp_color(base, COL(255, 255, 255), 28),
+                                     lerp_color(base, COL(0, 0, 0), 24));
+        } else {
+            fb_blend_rounded(bx, y + 8, 132, 28, 9, COL(30, 41, 59), 170);
+        }
+        draw_app_icon_tile(bx + 7, y + 11, 22, tt);
+        uint32_t tc = g_windows[tt].minimized ? COL(148, 163, 184) : COL(255, 255, 255);
+        dtext(bx + 36, y + 18, APPS[tt].name, tc, 1, bx, 132);
+        fb_fill_rounded(bx + 60, y + TASKBAR_H - 6, 12, 3, 1, COL(255, 255, 255));
         bx += 140;
         if (bx > g_fw - 200) break;
     }
+    int trayx = g_fw - 196;
+    fb_fill_circle(trayx, y + 15, 3, COL(34, 197, 94));
+    fb_fill_circle(trayx, y + 27, 3, COL(56, 189, 248));
     draw_clock_region();
 }
 
 static void start_menu_rect(int *x, int *y, int *w, int *h) {
     *w = 254;
-    *h = 312;
+    *h = 340;
     *x = 12;
     *y = g_fh - TASKBAR_H - *h - 8;
 }
@@ -1164,23 +1554,26 @@ static void draw_start_menu(void) {
     if (!g_start_open) return;
     int x, y, w, h;
     start_menu_rect(&x, &y, &w, &h);
-    fb_blend_rect(x + 6, y + 8, w, h, COL(2, 6, 23), 80);
-    fb_fill_rounded(x, y, w, h, 14, COL(15, 23, 42));
-    fb_fill_rounded(x, y, w, 3, 1, g_accent);
-    dtext(x + 16, y + 14, "Sky OS apps", COL(226, 232, 240), 1, x, w);
-    int iy = y + 38;
+    draw_soft_shadow(x, y, w, h, 14);
+    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 215);
+    fb_fill_rounded_gradient(x, y, w, 3, 1, lerp_color(g_accent, COL(255, 255, 255), 30), g_accent);
+    draw_sparkle(x + 34, y + 30, 12, g_accent);
+    draw_sparkle(x + 34, y + 30, 6, COL(255, 255, 255));
+    dtext(x + 54, y + 20, "Sky OS apps", COL(255, 255, 255), 1, x, w);
+    dtext(x + 54, y + 34, "Tap a tile or ask Sky AI", COL(148, 163, 184), 1, x, w);
+    fb_fill_rect(x + 16, y + 50, w - 32, 1, COL(51, 65, 85));
+    int iy = y + 56;
     for (int i = 0; i < APP_COUNT; i++) {
         if (i == focused_type() && g_windows[i].used)
-            fb_fill_rounded(x + 8, iy + 2, w - 16, 36, 9, COL(30, 58, 95));
-        fb_fill_rounded(x + 14, iy + 7, 26, 26, 7, APPS[i].color);
-        int tw = fb_text_width(APPS[i].mono, 1);
-        fb_draw_text(x + 14 + (26 - tw) / 2, iy + 16, APPS[i].mono, COL(255, 255, 255), 1);
-        dtext(x + 50, iy + 7, APPS[i].name, COL(255, 255, 255), 1, x, w);
-        dtext(x + 50, iy + 21, APPS[i].desc, COL(148, 163, 184), 1, x, w);
-        iy += 40;
+            fb_blend_rounded(x + 8, iy, w - 16, 34, 9, COL(30, 58, 95), 200);
+        draw_app_icon_tile(x + 14, iy + 4, 26, i);
+        dtext(x + 50, iy + 5, APPS[i].name, COL(255, 255, 255), 1, x, w);
+        dtext(x + 50, iy + 19, APPS[i].desc, COL(148, 163, 184), 1, x, w);
+        iy += 36;
     }
-    fb_fill_rect(x + 14, y + h - 30, w - 28, 1, COL(51, 65, 85));
-    dtext(x + 16, y + h - 20, "Sky OS 1.0 Aurora - native", COL(100, 116, 139), 1, x, w);
+    fb_fill_rect(x + 16, y + h - 28, w - 28, 1, COL(51, 65, 85));
+    draw_sparkle(x + 24, y + h - 14, 5, g_accent);
+    dtext(x + 36, y + h - 20, "Sky OS 1.0 Aurora - native", COL(100, 116, 139), 1, x, w);
 }
 
 /* ── cursor overlay (save/restore) ── */
@@ -1233,6 +1626,7 @@ static void save_and_draw_cursor(int mx, int my) {
 static void render_scene(void) {
     cursor_shown = 0; /* scene overwrites whatever was under the cursor */
     draw_wallpaper();
+    draw_desktop_widget();
     draw_desktop_icons();
     for (int i = 0; i < g_zcount; i++) {
         Window *w = &g_windows[g_zorder[i]];
@@ -1271,15 +1665,15 @@ static void handle_mouse_press(int mx, int my) {
         int x, y, w, h;
         start_menu_rect(&x, &y, &w, &h);
         if (point_in(mx, my, x, y, w, h)) {
-            int iy = y + 38;
+            int iy = y + 56;
             for (int i = 0; i < APP_COUNT; i++) {
-                if (point_in(mx, my, x + 8, iy + 2, w - 16, 36)) {
+                if (point_in(mx, my, x + 8, iy, w - 16, 34)) {
                     launch_app(i);
                     g_start_open = 0;
                     g_need_render = 1;
                     return;
                 }
-                iy += 40;
+                iy += 36;
             }
             return; /* clicked panel padding: ignore */
         }
@@ -1379,10 +1773,16 @@ static void blink_cursor_partial(void) {
         int cx = w->x + 2, cy = w->y + TITLE_H, ch = w->h - TITLE_H - 2;
         int maxlines = (ch - 14) / 11;
         if (maxlines < 2) return;
-        int y = cy + 10 + (maxlines - 1) * 11;
+        /* prompt row = right after the history lines term_draw actually drew */
+        int show = maxlines - 1;
+        int start = term_count - show;
+        if (start < 0) start = 0;
+        int y = cy + 10 + (term_count - start) * 11;
         int curx = cx + 12 + fb_text_width(PROMPT, 1) + term_input_len * 8;
-        fb_fill_rect(curx + 1, y, 7, 9, g_blink ? COL(56, 189, 248) : COL(8, 13, 26));
-    } else if (ft == APP_SKYAI) {
+        /* erase colour must match the gradient backdrop at this row */
+        uint32_t bg = lerp_color(COL(8, 13, 26), COL(11, 19, 38), ch > 1 ? (y - cy) * 255 / (ch - 1) : 0);
+        fb_fill_rect(curx + 1, y, 7, 9, g_blink ? COL(56, 189, 248) : bg);
+    } else if (ft == APP_SKYAI && ai_input_len > 0) {
         Window *w = &g_windows[APP_SKYAI];
         int cx = w->x + 2, cy = w->y + TITLE_H, ch = w->h - TITLE_H - 2;
         int iy = cy + ch - 40 - 10;
@@ -1394,25 +1794,37 @@ static void blink_cursor_partial(void) {
 /* ── splash ── */
 static void render_splash(int prog_per_mille) {
     const Theme *th = &THEMES[theme_idx];
-    for (int y = 0; y < g_fh; y++) {
-        uint32_t c = lerp_color(th->top, th->bot, y * 255 / (g_fh > 1 ? g_fh - 1 : 1));
-        fb_fill_rect(0, y, g_fw, 1, c);
+    int w = g_fw, h = g_fh;
+    uint32_t mid = lerp_color(th->top, th->glow, 35);
+    for (int y = 0; y < h; y++) {
+        int tt = y * 100 / (h > 1 ? h - 1 : 1);
+        uint32_t c = tt < 55 ? lerp_color(th->top, mid, tt * 255 / 55)
+                             : lerp_color(mid, th->bot, (tt - 55) * 255 / 45);
+        fb_fill_rect(0, y, w, 1, c);
     }
-    int cx = g_fw / 2;
-    int cy = g_fh / 2;
-    draw_diamond(cx, cy - 110, 30, COL(255, 255, 255));
-    draw_diamond(cx, cy - 110, 18, th->accent);
-    draw_diamond(cx, cy - 110, 8, COL(255, 255, 255));
-    draw_text_centered(cx, cy - 52, "Sky OS", COL(255, 255, 255), 4);
-    draw_text_centered(cx, cy - 8, "1.0  A U R O R A", COL(226, 232, 240), 1);
-    draw_text_centered(cx, cy + 14, "The OS that listens.", COL(148, 163, 184), 1);
-    int bw = 320;
+    int cx = w / 2;
+    int cy = h / 2;
+    fb_blend_circle_soft(cx, cy - 120, 86, th->accent, 40);
+    draw_sparkle(cx, cy - 120, 34, COL(255, 255, 255));
+    draw_sparkle(cx, cy - 120, 20, th->accent);
+    draw_sparkle(cx + 46, cy - 146, 9, COL(255, 255, 255));
+    draw_sparkle(cx - 44, cy - 156, 6, COL(226, 232, 240));
+    draw_diamond_outline(cx, cy - 120, 54, th->glow, 2);
+    draw_text_centered_tracked(cx, cy - 64, "SKY OS", COL(226, 232, 240), 1, 3);
+    draw_text_centered_shadow(cx, cy - 44, "Sky OS", COL(255, 255, 255), 4);
+    draw_text_centered_shadow(cx, cy + 2, "The OS that listens.", COL(148, 163, 184), 1);
+    int bw = 340;
     int bx = cx - bw / 2;
-    int by = cy + 70;
+    int by = cy + 66;
+    fb_blend_rounded(bx - 2, by - 2, bw + 4, 14, 7, COL(2, 6, 23), 120);
     fb_fill_rounded(bx, by, bw, 10, 5, COL(30, 41, 59));
     int fw2 = bw * clampi(prog_per_mille, 0, 1000) / 1000;
-    if (fw2 > 0) fb_fill_rounded(bx, by, fw2, 10, 5, th->accent);
-    draw_text_centered(cx, by + 24, "Starting Sky OS...", COL(100, 116, 139), 1);
+    if (fw2 > 0) {
+        fb_fill_rounded_gradient(bx, by, fw2, 10, 5,
+                                 lerp_color(g_accent, COL(255, 255, 255), 30), g_accent);
+        draw_sparkle(bx + fw2, by + 5, 5, COL(255, 255, 255));
+    }
+    draw_text_centered(cx, by + 24, "native kernel - no web - voice & text AI", COL(100, 116, 139), 1);
 }
 
 /* ── main entry ── */
@@ -1451,7 +1863,7 @@ void gui_run(void) {
 
     int prev_b = 0, prev_x = -1, prev_y = -1;
     uint32_t last_sec = 0xFFFFFFFFu;
-    uint32_t last_blink = 0, last_sample = 0;
+    uint32_t last_blink = 0, last_sample = 0, last_render = 0;
 
     for (;;) {
         timer_poll();
@@ -1520,7 +1932,7 @@ void gui_run(void) {
             g_blink = !g_blink;
             blink_cursor_partial();
         }
-        if (now - last_sample >= 500) {
+        if (now - last_sample >= 1000) {
             last_sample = now;
             if (g_windows[APP_MONITOR].used && !g_windows[APP_MONITOR].minimized) {
                 monitor_sample();
@@ -1528,7 +1940,10 @@ void gui_run(void) {
             }
         }
 
-        if (g_need_render) {
+        /* coalesce render requests: at most one full scene per 150ms of
+         * guest time, so a burst of keystrokes batches into one repaint */
+        if (g_need_render && now - last_render >= 150) {
+            last_render = now;
             render_scene();
             g_need_render = 0;
         }
