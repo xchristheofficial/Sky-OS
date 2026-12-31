@@ -1,0 +1,16 @@
+# Node / web build artifacts
+node_modules/
+dist/
+.out/
+.vite/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+.env
