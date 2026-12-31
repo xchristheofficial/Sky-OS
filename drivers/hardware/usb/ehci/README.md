@@ -1,0 +1,5 @@
+# Ehci
+
+Hardware drivers for display, input, audio, network, storage and platform devices.
+
+> Part of **Sky OS** — see the root `README.md` and `docs/architecture/`.

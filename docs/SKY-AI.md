@@ -1,88 +1,86 @@
-# ✦ Sky AI — Architecture & Command Reference
+# ✦ Sky AI — Native Architecture & Skill Catalogue
 
-Sky AI is the built-in voice/text assistant in every Sky OS. Like Windows'
-Cortana before it — but wired into the OS itself: Sky AI doesn't just chat,
-it **operates the machine** through the same Control API that Settings,
-Terminal and apps use (`web/js/os/control-api.js`, blueprint:
-`sky-ai/skills/system-control/`).
+Sky AI is the built-in voice/text assistant in every Sky OS — like
+Windows' Cortana, but native: it lives in the OS (`sky-ai/`), drives
+services through their native APIs, and works with a microphone and
+speakers attached to the machine. **There is no browser implementation**
+(Sky OS is native-only; boot it with `make qemu`, see [`QEMU.md`](QEMU.md)).
 
 ## Pipeline (voice or text → action)
 
 ```
 🎙️ microphone ──► voice/speech-to-text ──► text ─┐
-⌨️ typed command ───────────────────────────────┤
+⌨️ keyboard (Sky Shell / GUI) ──────────────────┤
                                                 ▼
-                                   core/intent-router (NLU)
-                                   matches intents against
-                                   app aliases, synonyms, entities
+                                   core/intent-router (NLU: entities,
+                                   synonyms, context & memory)
                                                 │
               ┌───────────────┬─────────────────┼──────────────────┐
               ▼               ▼                 ▼                  ▼
         skills/system-   skills/media…    skills/productivity  fallback:
-        control          music, photos    notes, files,        “what can
-        apps, windows,   calc, browser    terminal, search     you do?”
+        control          music, photos    notes, files,        clarify /
+        windows, apps,   paint, games     terminal, search     suggestions
         theme, power
               └───────────────┴─────────────────┬──────────────────┘
                                                 ▼
-                                   Control API (one place that
-                                   actually changes the OS)
+                              native service APIs (systemd-style
+                              daemons, window manager, audio server,
+                              package manager, kernel syscalls)
                                                 │
-                          reply ──► chat panel + 🔊 text-to-speech
+                          reply ──► orb UI + 🔊 text-to-speech
 ```
 
-Wake word: *“Hey Sky, …”* (voice/wakeword). Spoken replies can be muted with 🔊.
+Wake word: *“Hey Sky, …”* (voice/wakeword). Routines (good-morning,
+movie-night, focus mode) compose skills into one utterance.
 
-## Command reference (all verified in `web/js/sky-ai/brain.js`)
+## Current native status
 
-### Apps & windows
-- `open <app>` / `launch <app>` — any of the 14 apps (incl. aliases: *file manager, console, e-mail, shop…*)
-- `open Terminal and turn on dark mode` — combined commands: opens **and** applies extras (theme, wallpaper, volume, night light, airplane…)
-- `close <app>`, `close all apps`, `minimize <app>`
+| Piece | Status |
+|---|---|
+| Kernel shell command `sky-ai` | ✅ live — reports assistant status from the native shell |
+| Console services it will drive | ✅ live — terminal, timer, RTC, PCI, ATA drivers + shell |
+| Brain / intent-router / planner | 🔨 in `sky-ai/core/` — next milestone with the window manager |
+| Voice STT/TTS/wake-word | 🔨 in `sky-ai/voice/` — binds to the native audio server (`audio/`) |
+| Skills (system-control etc.) | 🔨 catalogued below; handlers land per-service |
+| Vision / learning / privacy | 🔨 in `sky-ai/vision|learning|privacy/` (on-device-first design) |
 
-### Appearance
-- `dark mode` / `light mode` / `toggle theme`
-- `change wallpaper`, `next wallpaper`, `sunset wallpaper`, `wallpaper 2`
-- `accent colour pink` (blue/purple/pink/green/yellow/orange/red)
-- `night light on/off`
+## Skill catalogue (native target behaviour)
 
-### Sound & display
-- `volume up/down`, `volume 50`, `mute` / `unmute`
-- `brightness up/down`, `brightness 60`
+### System control
+- Open/close/minimize/focus any native app; combined commands
+  (*“open Terminal and turn on dark mode”*), multi-app (“open Files and Paint”)
+- Appearance: dark/light, wallpaper (incl. named skies), accent colour, night light
+- Sound/display: volume up/down/mute, brightness levels
+- Connectivity: Wi-Fi, Bluetooth, airplane mode, Focus (do-not-disturb)
+- Power/session: lock screen, screenshot, restart, shut down
+- Files & search across SkyFS; notes/tasks/calendar productivity skills
+- Terminal execution (“run: skyfetch”), web skills via the native browser app
+- Media: play/pause/next, volume-linked; utilities: calculator, time/date,
+  battery, system info (“skyfetch”), jokes, identity
 
-### Connectivity
-- `wi-fi on/off`, `bluetooth off`, `airplane mode on`, `focus mode`
+### Routines, smart home, coding
+- Morning/evening/focus/movie routines composing the above
+- Lights/thermostat/security smart-home skills
+- Run-code skill for Sky Shell / Sky Studio projects
 
-### Files, notes, terminal, web
-- `search for <text> in my files` → opens Files at the results
-- `create a note: <text>` → saves to Sky Notes and opens it
-- `run terminal command: <cmd>` (e.g. `skyfetch`, `ls Documents`, `theme light`)
-- `search the web for <text>` → Sky Browser search
-
-### Media & utilities
-- `play music` / `pause music` / `next track` / `previous track`
-- `calculate 128 times 46`
-- `take a screenshot` · `lock screen` · `restart` · `shut down` · `unlock`
-- `what time is it?` · `what's today?` · `battery` · `system info`
-- `tell me a joke` · `who are you?` · `what can you do?`
-
-## Subsystem map (native blueprint)
+## Subsystem map
 
 | Folder | Purpose |
 |---|---|
 | `sky-ai/core/` | brain/orchestrator, intent-router, planner, context, memory (short/long-term), personality, dialog |
-| `sky-ai/voice/` | speech-to-text, text-to-speech, wakeword, audio pipeline, noise suppression |
-| `sky-ai/nlu/` | language understanding, entities, synonyms |
-| `sky-ai/skills/` | system-control (windows/apps/settings/volume/network/power/files/search/appearance/accessibility), productivity, media, smart-home, web, coding |
-| `sky-ai/vision/` | screen understanding, OCR, object detection |
-| `sky-ai/learning/` | user profile, routines, automations, suggestions |
-| `sky-ai/privacy/` | on-device processing, per-skill permissions, offline mode |
+| `sky-ai/voice/` | speech-to-text, text-to-speech, wakeword, audio pipeline, noise suppression, dialog streaming, speaker identification |
+| `sky-ai/nlu/` | language understanding, entities, synonyms, sentiment, intent training |
+| `sky-ai/skills/` | system-control (windows/apps/settings/volume/network/power/files/search/appearance/accessibility), productivity, media, smart-home, web, coding — each with handlers/prompts/examples/tests |
+| `sky-ai/vision/` | screen understanding, OCR + face/gesture recognition, object detection |
+| `sky-ai/learning/` | user profile, routines, automations, suggestions, recommendations |
+| `sky-ai/privacy/` | on-device processing, per-skill permissions, offline mode, data export |
 | `sky-ai/ui/` | orb avatar, waveform, chat panel, voice panel |
-| `sky-ai/sdk/` | public API + plugin system for third-party skills (`examples/sky-ai-plugin/`) |
+| `sky-ai/sdk/` | native plugin API + CLI + testing harness (`examples/sky-ai-plugin/`) |
 | `sky-ai/models/` | model manifests & model cards (on-device models referenced, not bundled) |
 
 ## Privacy stance
 
-Microphone audio is processed by the browser's speech engine only while
-listening/wake-word is on; the wake toggle in the Sky AI panel shows its
-state at all times. `sky-ai/privacy/` defines the native on-device roadmap:
-per-skill microphone permissions and a fully offline intent engine.
+Audio is processed on-device (offline mode is a first-class configuration);
+per-skill microphone permissions gate every handler; the wake-word toggle
+is always visible in the orb UI. Nothing leaves the machine unless a skill
+the user explicitly invokes says so.

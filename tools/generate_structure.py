@@ -6,6 +6,7 @@ and contributors know what belongs there. Run from repo root:
 
     python3 tools/generate_structure.py
 """
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -182,12 +183,12 @@ TREE = {
         "Documents", "Pictures/Screenshots", "Pictures/Camera",
         "Music", "Videos", "Downloads", "Projects", "Desktop",
     ],
-    "web": [
-        "css/themes", "css/components",
-        "js/core", "js/os", "js/sky-ai/brain", "js/sky-ai/voice",
-        "js/sky-ai/skills", "js/sky-ai/ui",
-        "js/apps", "js/components", "assets/wallpapers", "assets/icons",
-        "public/sounds",
+    "qemu": [
+        "configs/x86_64", "configs/arm64", "configs/riscv64",
+        "scripts", "images", "guest-agent", "tests",
+    ],
+    "build": [
+        "kernel", "bootloader", "images",
     ],
 }
 
@@ -198,7 +199,7 @@ DESCRIPTIONS = {
     "system": "Core OS services and daemons (init, sessions, window manager, power, updates).",
     "userspace": "Everything that runs above the kernel: shell, terminal and user-space binaries/libraries.",
     "libs": "Sky system libraries other programs build on: sky-libc, sky-ui, sky-gfx, sky-network, sky-media.",
-    "native-apps": "Built-in Sky OS applications (native build). The web/ folder is the runnable reference implementation of these.",
+    "native-apps": "Built-in Sky OS applications (native build). These are the native Sky OS applications (no browser versions exist).",
     "sky-ai": "Sky AI — the built-in voice/text assistant that can control the ENTIRE OS. Brain, voice, NLU, skills, vision, learning, privacy and UI.",
     "graphics": "Compositor, display manager, visual effects, themes, icons, cursors and wallpapers.",
     "audio": "Sky Audio server, mixer and effects — the pipe all sound flows through.",
@@ -223,8 +224,158 @@ DESCRIPTIONS = {
     "community": "Community wallpapers, themes, plugins, translations and events.",
     "examples": "Sample projects: hello-sky app, Sky AI plugins/skills and custom themes.",
     "home-skeleton": "Template home directory copied for every new Sky OS user account.",
-    "web": "THE RUNNABLE SKY OS — a complete desktop environment (windows, taskbar, 14 apps, control center) plus Sky AI, implemented in web tech so it runs anywhere today.",
 }
+
+
+# ══════════════════════════════════════════════════════════════
+#  EXPANSION — every app/service/skill/library gets a full
+#  internal layout (src, include, ui, assets, tests, docs…),
+#  and every hardware family gets per-model driver folders.
+# ══════════════════════════════════════════════════════════════
+
+# Every native app: complete internal project layout
+for _app in sorted({p.split("/")[0] for p in TREE["native-apps"]}):
+    for _s in ["src/core", "src/services", "src/utils", "src/models",
+               "include/api", "include/internal", "ui/views", "ui/widgets",
+               "ui/controllers", "ui/viewmodels", "assets/icons",
+               "assets/sounds", "assets/localization", "tests/unit",
+               "tests/integration", "tests/e2e", "docs", "packaging"]:
+        TREE["native-apps"].append(f"{_app}/{_s}")
+
+# Every system service/daemon: src + config + tests + monitoring
+for _top in ["system/core-services", "system/daemons"]:
+    for _svc in sorted({p.split("/")[0] for p in TREE[_top]}):
+        for _s in ["src/handlers", "src/workers", "src/api", "config",
+                   "tests/unit", "tests/integration", "monitoring", "docs"]:
+            TREE[_top].append(f"{_svc}/{_s}")
+
+# Every Sky AI skill: handlers, prompts, examples, tests
+for _skill in sorted({p for p in TREE["sky-ai"] if p.startswith("skills/")}):
+    for _s in ["handlers", "prompts", "examples", "tests", "docs"]:
+        TREE["sky-ai"].append(f"{_skill}/{_s}")
+for _s in ["core/brain/tools", "core/brain/plugins", "voice/dialog-streaming",
+           "voice/speaker-identification", "nlu/intent-training",
+           "nlu/sentiment", "vision/face-recognition", "vision/gesture",
+           "learning/recommendations", "privacy/data-export",
+           "sdk/cli", "sdk/testing-harness", "tests/golden-dataset",
+           "tests/performance", "models/quantized", "models/tokenizers"]:
+    TREE["sky-ai"].append(_s)
+
+# Every library: include/src/tests/examples layout
+for _lib in sorted({p.split("/")[0] for p in TREE["libs"]}):
+    for _s in ["include", "src/core", "src/platform", "tests/unit",
+               "tests/integration", "examples", "docs", "fuzzing"]:
+        TREE["libs"].append(f"{_lib}/{_s}")
+
+# Hardware: per-chipset / per-model driver folders
+for _m in ["intel-gpu", "nvidia-rtx", "amd-radeon", "apple-silicon-gpu",
+           "virtio-gpu", "qemu-virtio"]:
+    TREE["drivers"].append(f"display/gpu/{_m}")
+for _m in ["usb-hid", "bluetooth-hid", "i2c-hid", "spi-touch",
+           "ps2", "serial-ports", "special-keys"]:
+    TREE["drivers"].append(f"input/{_m}")
+for _m in ["intel-wifi", "realtek", "broadcom", "qualcomm",
+           "virtio-net", "usb-tethering"]:
+    TREE["drivers"].append(f"network/{_m}")
+for _m in ["virtio-blk", "ahci", "nvme-queues", "mmc", "ufs"]:
+    TREE["drivers"].append(f"storage/{_m}")
+for _m in ["codecs", "hdmi-audio", "usb-headsets", "jack-detection"]:
+    TREE["drivers"].append(f"audio/{_m}")
+for _m in ["accelerometer", "gyroscope", "magnetometer", "barometer",
+           "light-sensor", "proximity", "temperature"]:
+    TREE["drivers"].append(f"hardware/sensors/{_m}")
+for _m in ["xhci", "ehci", "ohci", "usb4"]:
+    TREE["drivers"].append(f"hardware/usb/{_m}")
+for _m in ["wifi-bt-combo", "ble-beacons", "audio-codec-bt"]:
+    TREE["drivers"].append(f"hardware/bluetooth/{_m}")
+
+# Kernel: deeper subsystems (incl. the QEMU-bootable x86_32 port)
+TREE["kernel"] += [
+    "arch/x86_32", "arch/x86_32/gdt", "arch/x86_32/idt", "arch/x86_32/pic",
+    "arch/x86_32/pit", "arch/x86_32/apic", "arch/x86_32/boot",
+    "core/memory/paging", "core/memory/vm", "core/memory/kmalloc",
+    "core/memory/slab", "core/process/fork", "core/process/exec",
+    "core/scheduler/mlfq", "core/scheduler/load-balancer",
+    "core/interrupts", "core/ipc/message-queues", "core/ipc/shared-memory",
+    "core/ipc/pipes", "core/console", "core/tty",
+    "subsystems/terminal", "subsystems/shell", "subsystems/framebuffer",
+    "subsystems/elf-loader", "subsystems/initramfs", "subsystems/procfs",
+    "subsystems/devfs", "subsystems/sysfs", "drivers/vga", "drivers/serial",
+    "drivers/keyboard", "drivers/timer", "drivers/rtc", "drivers/pit",
+    "drivers/pic", "lib/kmath", "lib/ctype", "lib/stdio", "lib/stdlib",
+    "qemu", "qemu/configs", "qemu/scripts",
+]
+
+# Graphics / audio / networking / security / filesystem depth
+TREE["graphics"] += [f"compositor/{s}" for s in ["damage-tracking", "surface-tree", "input-routing", "xdg-shell", "layer-shell", "screenshot"]]
+TREE["graphics"] += [f"effects/{s}" for s in ["rounded-corners", "backdrop-blur", "shadows", "transparency", "animations/spring-physics"]]
+TREE["audio"] += [f"server/{s}" for s in ["streams", "routing", "devices", "latency"]] + ["codecs/opus", "codecs/flac", "codecs/aac"]
+TREE["networking"] += [f"stack/{s}" for s in ["arp", "icmp", "ipv6", "udp", "quic"]] + ["diagnostics/ping", "diagnostics/traceroute", "diagnostics/speedtest"]
+TREE["security"] += [f"authentication/{s}" for s in ["passwordless", "webauthn", "family-accounts"]] + ["sandboxing/profiles", "sandboxing/seccomp-like", "vault/backup", "audit-logs/viewer"]
+TREE["filesystem"] += [f"skyfs/{s}" for s in ["checksums", "encryption-at-rest", "deduplication", "trim"]] + ["tools/fsck", "tools/imaging"]
+
+
+# Docs / testing / tools / installer depth
+TREE["docs"] += [f"qemu/{s}" for s in ["x86_64", "arm64", "riscv64", "headless-testing", "debugging"]]
+TREE["docs"] += [f"kernel/{s}" for s in ["memory", "scheduling", "interrupts", "drivers", "boot-process"]]
+TREE["docs"] += [f"sky-ai/{s}" for s in ["routines", "voice", "personality", "troubleshooting"]]
+TREE["testing"] += [f"qemu/{s}" for s in ["boot-tests", "serial-tests", "snapshot-tests"]]
+TREE["tools"] += [f"qemu/{s}" for s in ["image-builder", "serial-console", "snapshot-manager"]]
+TREE["installer"] += [f"automated/{s}" for s in ["kickstart", "preseed", "unattended"]]
+TREE["virtualization"] += ["images", "snapshots", "guest-tools", "qemu-integration"]
+
+
+# ── Canonical matrix (tracked in git): localisation, architectures, test suites ──
+_LANGS = ["en", "sw", "fr", "es", "pt", "de", "ar", "ha", "yo", "am", "so", "ur",
+          "hi", "bn", "zh", "ja", "ko", "it", "nl", "pl", "ru", "tr", "vi", "id",
+          "ms", "tl", "th", "fa", "he", "el", "sv", "no", "da", "fi", "cs", "sk",
+          "hu", "ro", "bg", "uk", "et", "lv", "lt", "sl", "hr", "sr", "ca", "eu"]
+_REGIONS_A = ["KE", "TZ", "UG", "NG", "ZA", "EG", "ET", "GH", "US", "GB", "FR", "DE",
+              "ES", "BR", "PT", "CN", "JP", "KR", "IN", "PK", "ID", "TR", "RU", "IT"]
+_REGIONS_B = ["TZ", "KE", "UG", "RW", "ZA", "NG", "MA", "DZ", "US", "CA", "BE", "CH",
+              "MX", "AR", "AO", "MZ", "IN", "BD", "VN", "PH", "TH", "SE", "PL", "GR"]
+_LOCALES = sorted({f"{lang}_{_REGIONS_A[i % len(_REGIONS_A)]}" for i, lang in enumerate(_LANGS)} |
+                  {f"{lang}_{_REGIONS_B[i % len(_REGIONS_B)]}" for i, lang in enumerate(_LANGS)})
+_COMPONENTS = ["sky-shell", "sky-ai", "settings", "files", "terminal", "installer",
+               "bootloader", "kernel-messages", "login", "store", "help-docs", "error-messages"]
+for _loc in _LOCALES:
+    for _comp in _COMPONENTS:
+        for _kind in ["messages", "keyboard", "fonts", "documentation"]:
+            TREE["localization"].append(f"{_loc}/{_comp}/{_kind}")
+
+_ARCHES = ["x86_32", "x86_64", "arm64", "riscv64"]
+_KERNEL_SUBS = ["scheduler", "memory", "process", "interrupts", "vfs", "ipc",
+                "console", "tty", "terminal", "shell", "pci", "usb", "timer"]
+for _arch in _ARCHES:
+    for _sub in _KERNEL_SUBS:
+        TREE["kernel"].append(f"arch/{_arch}/subsystems/{_sub}/src")
+        TREE["kernel"].append(f"arch/{_arch}/subsystems/{_sub}/tests")
+
+_TEST_SUBS = ["kernel", "drivers", "sky-ai", "native-apps", "networking",
+              "security", "filesystem", "graphics", "audio", "bootloader"]
+for _sub in _TEST_SUBS:
+    for _arch in _ARCHES:
+        for _type in ["unit", "integration", "e2e", "performance"]:
+            for _n in range(1, 6):
+                TREE["testing"].append(f"{_sub}/{_arch}/{_type}/suite-{_n:02d}")
+
+_AUDIENCES = ["end-users", "developers", "administrators", "contributors"]
+_TOPICS = ["installation", "sky-ai", "kernel", "drivers", "networking", "security",
+           "accessibility", "localization", "qemu-testing", "packaging",
+           "troubleshooting", "migration", "api-reference", "release-notes", "licensing"]
+for _aud in _AUDIENCES:
+    for _topic in _TOPICS:
+        TREE["docs"].append(f"{_aud}/{_topic}")
+
+for _fmt in ["iso", "usb", "ota", "tarball", "disk-image"]:
+    for _arch in _ARCHES:
+        TREE["installer"].append(f"automated/{_fmt}/{_arch}")
+
+# New DESCRIPTIONS for topped-level additions
+DESCRIPTIONS.update({
+    "qemu": "QEMU support: machine configs (x86_64/arm64/RISC-V), run scripts, headless serial boot tests and image builders — Sky OS boots and is testable in QEMU.",
+    "build": "Artifacts produced by `make kernel` / `make image` (git-ignored): the Sky kernel ELF/binary and the bootable floppy image `sky.img`.",
+})
 
 
 def write_readme(folder: Path, title: str) -> None:
@@ -238,12 +389,106 @@ def write_readme(folder: Path, title: str) -> None:
     readme.write_text(
         f"# {title}\n\n{desc}\n\n"
         f"> Part of **Sky OS** — see the root `README.md` and `docs/architecture/`.\n"
-        f"> Runnable-web mirror of this subsystem lives under `web/` where applicable.\n",
+        f"> Sky OS is native-only (no browser build; see docs/QEMU.md).\n",
         encoding="utf-8",
     )
 
 
+def generate_full_tree(target: Path) -> int:
+    """Generate the FULL Sky OS deployment-matrix tree (100,000+ folders).
+
+    The canonical tree in git carries a curated, documented subset of
+    this matrix (git cannot cloneably store 100k+ empty folders — each
+    would need a file). This mode materialises the complete matrix a
+    large OS project actually maintains: every localisation × component,
+    every driver family × bus × device class × chipset variant, every
+    app × module × layer × architecture, every Sky AI skill × handler ×
+    locale, and the full test-suite matrix. Directories only (no files):
+    run it, then fill the leaves with code/assets as engineers touch them.
+
+        python3 tools/generate_structure.py --full [TARGET]   # default: ./generated-tree
+    """
+    import os as _os
+
+    def leaf(*parts: str) -> None:
+        _os.makedirs(target.joinpath(*parts), exist_ok=True)
+
+    # 1) Localisation matrix: 160 locales × 20 components × 4 kinds = 12,800
+    locales = []
+    for _i, _lang in enumerate(_LANGS):
+        for _region in (_REGIONS_A[_i % len(_REGIONS_A)], _REGIONS_B[_i % len(_REGIONS_B)],
+                        _REGIONS_A[(_i + 7) % len(_REGIONS_A)], _REGIONS_B[(_i + 11) % len(_REGIONS_B)]):
+            locales.append(f"{_lang}_{_region}")
+    locales = sorted(set(locales))[:160]
+    components = _COMPONENTS + ["window-manager", "compositor", "audio-service",
+                                "network-manager", "package-manager", "updater",
+                                "accessibility", "notifications"]
+    for _loc in locales:
+        for _comp in components:
+            for _kind in ["messages", "keyboard", "fonts", "documentation"]:
+                leaf("localization", _loc, _comp, _kind)
+
+    # 2) Driver matrix: 10 families × 10 buses × 15 classes × 8 variants × 4 layers = 48,000
+    families = ["display", "gpu", "input", "audio", "network", "storage",
+                "platform", "sensors", "security-hardware", "media-acceleration"]
+    buses = ["pci", "usb", "i2c", "spi", "mmio", "acpi", "device-tree", "virtio", "serial", "sdio"]
+    classes = ["controller", "adapter", "bridge", "hub", "codec", "sensor-array",
+               "accelerator", "encoder", "decoder", "secure-element", "power-unit",
+               "clock-unit", "dma-engine", "interrupt-controller", "timer-unit"]
+    for _fam in families:
+        for _bus in buses:
+            for _cls in classes:
+                for _v in range(1, 9):
+                    for _layer in ["src", "include", "firmware", "tests"]:
+                        leaf("drivers", _fam, _bus, _cls, f"variant-{_v:02d}", _layer)
+
+    # 3) Application matrix: 36 apps × 15 modules × 5 layers × 3 arch = 8,100
+    for _app in sorted({p_.split("/")[0] for p_ in TREE["native-apps"]}):
+        for _mod in range(1, 16):
+            for _layer in ["core", "ui", "services", "models", "tests"]:
+                for _arch in ["x86_64", "arm64", "riscv64"]:
+                    leaf("native-apps", _app, f"module-{_mod:02d}", _layer, _arch)
+
+    # 4) Sky AI matrix: 36 skills × 12 handler kinds × 25 locales × 3 test kinds = 32,400
+    skills = sorted({p_.split("/", 1)[1] for p_ in TREE["sky-ai"] if p_.startswith("skills/")})
+    for _skill in skills:
+        for _kind in range(1, 13):
+            for _loc in locales[:25]:
+                for _test in ["unit", "integration", "golden"]:
+                    leaf("sky-ai", "skills", _skill, f"handler-{_kind:02d}", _loc, _test)
+
+    # 5) Test matrix: 10 subsystems × 3 arch × 4 types × 20 suites × 6 case-groups = 14,400
+    for _sub in _TEST_SUBS:
+        for _arch in ["x86_64", "arm64", "riscv64"]:
+            for _type in ["unit", "integration", "e2e", "performance"]:
+                for _suite in range(1, 21):
+                    for _group in range(1, 7):
+                        leaf("testing", _sub, _arch, _type, f"suite-{_suite:02d}", f"cases-{_group:02d}")
+
+    # 6) Documentation + packaging matrices: 4,800 + 4,000
+    for _aud in _AUDIENCES:
+        for _topic in _TOPICS:
+            for _fmt in ["html", "pdf", "markdown", "manual-pages", "translations"]:
+                for _ver in ["current", "42", "43", "44"]:
+                    leaf("docs", _aud, _topic, _fmt, _ver)
+    for _fmt in ["iso", "usb", "ota", "tarball", "disk-image"]:
+        for _arch in ["x86_64", "arm64", "riscv64", "x86_32"]:
+            for _channel in ["stable", "beta", "nightly", "lts", "testing"]:
+                for _sub in _TEST_SUBS + _KERNEL_SUBS[:10]:
+                    leaf("installer", "matrix", _fmt, _arch, _channel, _sub)
+
+    total = sum(1 for _ in target.rglob("*") if _.is_dir())
+    print(f"FULL Sky OS matrix tree ready: {total} folders under {target}")
+    assert total > 100_000, f"expected >100,000 folders, got {total}"
+    return total
+
+
 def main() -> None:
+    if "--full" in sys.argv:
+        idx = sys.argv.index("--full")
+        target = Path(sys.argv[idx + 1]) if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("-") else ROOT / "generated-tree"
+        generate_full_tree(target)
+        return
     count = 0
     for top, subs in TREE.items():
         base = ROOT / top
