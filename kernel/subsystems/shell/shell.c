@@ -15,6 +15,8 @@
 #include "serial.h"
 #include "timer.h"
 #include "rtc.h"
+#include "pci.h"
+#include "ata.h"
 #include "io.h"
 #include "kstring.h"
 
@@ -84,7 +86,8 @@ static void print_u32_padded(unsigned v, unsigned width) {
     int n = 0;
     if (v == 0) tmp[n++] = '0';
     while (v > 0) { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; }
-    while ((unsigned)n < width) kputc('0');
+    /* Pad with leading zeros up to `width` (counter must advance!) */
+    for (unsigned pads = (unsigned)n; pads < width; pads++) kputc('0');
     while (n > 0) kputc(tmp[--n]);
 }
 
@@ -119,8 +122,10 @@ static void print_help(void) {
     kprint("  uname             kernel identification\n");
     kprint("  sky-ai            about the Sky AI assistant\n");
     kprint("  qemu              QEMU guest information\n");
+    kprint("  pci               enumerate PCI devices (lspci)\n");
+    kprint("  disk              ATA disk probe + sector-0 read test\n");
     kprint("  beep              PC speaker beep\n");
-    kprint("  gui               launch note (web reference build)\n");
+    kprint("  gui               about the Sky OS graphical desktop\n");
     kprint("  clear             clear the screen (Ctrl-L works too)\n");
     kprint("  reboot            restart the machine\n");
     kprint("  shutdown          power off (QEMU/Bochs ACPI port)\n");
@@ -193,7 +198,7 @@ static void shell_exec(char *line) {
         kprint("kernel/  bootloader/  drivers/  system/  userspace/  libs/\n");
         kprint("native-apps/  sky-ai/  graphics/  audio/  networking/\n");
         kprint("security/  filesystem/  accessibility/  localization/  power/\n");
-        kprint("virtualization/  developer/  testing/  tools/  qemu/  web/\n");
+        kprint("virtualization/  developer/  testing/  tools/  qemu/\n");
     } else if (kstrcmp(cmdbuf, "pwd") == 0) {
         kprint("/home/skyuser\n");
     } else if (kstrcmp(cmdbuf, "whoami") == 0) {
@@ -208,13 +213,18 @@ static void shell_exec(char *line) {
         kprint("Run: make qemu   |   Headless test: make qemu-test\n");
     } else if (kstrcmp(cmdbuf, "sky-ai") == 0) {
         kprint("Sky AI - the Sky OS assistant - is online.\n");
-        kprint("Native status: brain/intent engine interfaces at kernel/subsystems/\n");
-        kprint("and sky-ai/; the full voice+text assistant runs in `web/`,\n");
-        kprint("where it controls apps, windows, themes, volume and power.\n");
-        kprint("Try the web build: make serve, then click the Sky AI orb.\n");
+        kprint("Native status: intent engine + skills live under sky-ai/ and\n");
+        kprint("drive the OS through the same service APIs this shell uses.\n");
+        kprint("Roadmap: window manager apps, then voice I/O on native audio.\n");
     } else if (kstrcmp(cmdbuf, "gui") == 0) {
-        kprint("The Sky OS graphical desktop (web reference build) launches\n");
-        kprint("with `make serve` - this native kernel shell is its foundation.\n");
+        kprint("The Sky OS graphical desktop is native (compositor in\n");
+        kprint("graphics/); this kernel shell is its foundation. There is\n");
+        kprint("deliberately NO browser build - Sky OS runs on hardware/QEMU.\n");
+    } else if (kstrcmp(cmdbuf, "pci") == 0) {
+        kprint("PCI devices (bus 0):\n");
+        pci_enumerate_and_print();
+    } else if (kstrcmp(cmdbuf, "disk") == 0) {
+        ata_print_info();
     } else if (kstrcmp(cmdbuf, "reboot") == 0) {
         machine_reboot();
     } else if (kstrcmp(cmdbuf, "shutdown") == 0) {

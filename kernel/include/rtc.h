@@ -1,6 +1,6 @@
 /* Sky Kernel — MC146818 CMOS real-time clock (ports 0x70/0x71).
  * Lets the native Sky Shell answer `date`/`time` with the host clock
- * QEMU hands the guest — the same time the web Sky OS taskbar shows. */
+ * QEMU hands the guest as its wall-clock starting point. */
 #ifndef SKY_RTC_H
 #define SKY_RTC_H
 

@@ -18,6 +18,8 @@
 #include "keyboard.h"
 #include "timer.h"
 #include "rtc.h"
+#include "pci.h"
+#include "ata.h"
 #include "shell.h"
 #include "io.h"
 
@@ -40,6 +42,8 @@ static void boot_log(void) {
     kprint("[       pit   ] timer 1000 Hz started\n");
     kprint("[   keyboard  ] PS/2 controller ready (scancode set 1)\n");
     kprint("[       rtc   ] CMOS clock readable\n");
+    kprint("[       pci   ] config-space enumeration ready (type `pci`)\n");
+    kprint("[       ata   ] IDE PIO driver ready (type `disk`)\n");
     kprint("[        vfs  ] root filesystem mounted (SkyFS, read-only demo)\n");
     kprint("[   sky-ai    ] assistant core linked - say `sky-ai` in the shell\n");
     kprint("[     shell   ] Sky Shell ready - type `help`\n");
@@ -55,6 +59,8 @@ void kernel_main(void) {
 
     timer_init();
     keyboard_init();
+    pci_init();
+    ata_init();
 
     sky_time_t t;
     rtc_now(&t);

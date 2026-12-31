@@ -21,3 +21,6 @@ Thumbs.db
 *.elf
 *.o
 build/qemu-test.log
+# Full generated matrix tree (create with: make full-tree)
+generated-tree/
+# Native-only OS: a web/ tree must never be committed

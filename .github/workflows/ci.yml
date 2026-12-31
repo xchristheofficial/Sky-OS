@@ -1,14 +1,25 @@
-name: Sky OS CI
+name: Sky OS CI (native-only)
 on: [push, pull_request]
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - name: Syntax-check Sky OS web modules
+      - name: Install toolchain + QEMU + Unicorn
         run: |
-          for f in $(find web/js -name '*.js'); do
-            node --input-type=module --check < "$f" || exit 1
-          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc make qemu-system-x86
+          pip install --quiet unicorn
+      - name: Enforce native-only (no browser build anywhere)
+        run: python3 scripts/check_no_web.py
+      - name: Regenerate canonical folder structure
+        run: python3 tools/generate_structure.py
+      - name: Build the native kernel boot image
+        run: make kernel
+      - name: Headless QEMU boot test (serial assertions)
+        run: make qemu-test
+      - name: CPU-emulator boot test (fallback coverage)
+        run: make unicorn-test
+      - name: Verify the 100,000+ folder full matrix generates
+        run: python3 tools/generate_structure.py --full /tmp/sky-full-tree

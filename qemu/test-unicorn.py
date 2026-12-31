@@ -55,6 +55,8 @@ COMMANDS = [
     "skyfetch",
     "date",
     "ls",
+    "pci",
+    "disk",
     "shutdown",
 ]
 
@@ -262,6 +264,8 @@ def main():
         ("Unicorn says hello" in serial_text, "`echo` command answered"),
         ("seconds (SkyKernel uptime)" in serial_text, "`uptime` command answered"),
         ("native-apps/" in serial_text, "`ls` command answered"),
+        ("PCI devices (bus 0):" in serial_text, "`pci` enumeration answered"),
+        ("ATA primary master:" in serial_text, "`disk` ATA probe answered (bounded, no hang)"),
         (state["shutdown"], "`shutdown` hit the QEMU power-off port"),
     ]
     fail = False
