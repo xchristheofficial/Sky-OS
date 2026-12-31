@@ -31,6 +31,7 @@ const api = {
   lock: () => calls.push("lock"), unlock: () => calls.push("unlock"),
   restart: () => calls.push("restart"), shutdown: () => calls.push("shutdown"),
   flashScreen: () => calls.push("screenshot"),
+  notify: (msg) => calls.push("notify:" + msg),
   systemInfo: () => ({ theme: state.theme, wallpaper: "Aurora", volume: state.volume, brightness: state.brightness, wifi: state.wifi, bluetooth: state.bluetooth, airplane: false, openApps: [] }),
 };
 
@@ -57,6 +58,18 @@ await check("calculate 128 times 46", "open:calculator", "5888");
 await check("close calculator", "close:calculator", "Closed");
 await check("turn wifi off", "toggle:wifi=false", "Wi-Fi off");
 await check("take a screenshot", "screenshot", "Screenshot");
+await check("good morning", "open:weather", "Good morning");
+await check("open Files and Terminal", "open:terminal", "Terminal");
+await check("open paint", "open:paint", "Paint");
+await check("back up my notes", "open:backup", "Backup");
+await check("open task manager", "open:task-manager", "Task Manager");
+{ // reminder fires after its delay
+  calls.length = 0;
+  const r = await ai.process("remind me in 1 seconds to stretch");
+  await new Promise((res) => setTimeout(res, 1300));
+  if (r.includes("Reminder set") && calls.some((c) => c.startsWith("notify:") && c.includes("stretch"))) { pass++; console.log('  ✓ "remind me in 1 seconds…" → notify fired'); }
+  else { fail++; console.log(`  ✗ reminder calls=[${calls}] reply="${r}"`); }
+}
 
 console.log(`\nSky AI smoke tests: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

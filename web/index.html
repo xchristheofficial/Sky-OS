@@ -53,6 +53,26 @@
     </div>
   </div>
 
+  <!-- Desktop widgets -->
+  <div id="desktop-widgets">
+    <div class="widget" id="widget-clock">
+      <div class="widget-big" id="widget-time">09:41</div>
+      <div class="widget-small" id="widget-date">Tuesday, Dec 31</div>
+    </div>
+    <div class="widget" id="widget-weather" role="button" tabindex="0" title="Open Weather">
+      <div class="widget-row"><span class="widget-icon">⛅</span><span class="widget-big-sm">29°</span></div>
+      <div class="widget-small">Mombasa · Partly cloudy</div>
+    </div>
+    <div class="widget" id="widget-calendar" role="button" tabindex="0" title="Open Calendar">
+      <div class="widget-small" id="widget-cal-month">DECEMBER</div>
+      <div class="widget-row"><span class="widget-big-sm" id="widget-cal-day">31</span><span class="widget-small">Sky OS era ✨</span></div>
+    </div>
+    <div class="widget" id="widget-battery">
+      <div class="widget-row"><span class="widget-icon">🔋</span><span class="widget-big-sm" id="widget-battery-val">—</span></div>
+      <div class="widget-small" id="widget-battery-sub">Sky power management</div>
+    </div>
+  </div>
+
   <div id="windows"></div>
   <div id="flash"></div>
   <div id="brightness-veil"></div>
@@ -121,6 +141,12 @@
   <div class="ai-foot">Sky AI controls the whole OS: apps • windows • themes • volume • files • power…</div>
 </aside>
 
+<!-- ══════════ NOTIFICATIONS PANEL ══════════ -->
+<div id="notifications-panel" class="glass-panel hidden">
+  <div class="notif-head"><b>Notifications</b><button id="notif-clear" class="icon-btn" title="Clear all">🗑</button></div>
+  <div id="notif-list"></div>
+</div>
+
 <!-- ══════════ TASKBAR ══════════ -->
 <div id="taskbar" class="hidden">
   <button id="task-start" class="task-btn start-btn" title="Start">✦</button>
@@ -135,6 +161,7 @@
     <span id="tray-wifi" title="Wi-Fi">📶</span>
     <span id="tray-battery" title="Battery">🔋</span>
     <span id="tray-volume" title="Volume">🔊</span>
+    <button id="tray-bell" class="tray-btn bell-btn" title="Notifications">🔔<span id="notif-badge" class="notif-badge"></span></button>
     <button id="tray-cc" class="tray-btn" title="Quick settings">⚙️</button>
   </div>
   <div id="task-clock" class="task-clock"><div id="clock-time">09:41</div><div id="clock-date">12/31/2026</div></div>

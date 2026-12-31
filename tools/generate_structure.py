@@ -189,6 +189,13 @@ TREE = {
         "js/apps", "js/components", "assets/wallpapers", "assets/icons",
         "public/sounds",
     ],
+    "qemu": [
+        "configs/x86_64", "configs/arm64", "configs/riscv64",
+        "scripts", "images", "guest-agent", "tests",
+    ],
+    "build": [
+        "kernel", "bootloader", "images",
+    ],
 }
 
 DESCRIPTIONS = {
@@ -225,6 +232,118 @@ DESCRIPTIONS = {
     "home-skeleton": "Template home directory copied for every new Sky OS user account.",
     "web": "THE RUNNABLE SKY OS — a complete desktop environment (windows, taskbar, 14 apps, control center) plus Sky AI, implemented in web tech so it runs anywhere today.",
 }
+
+
+# ══════════════════════════════════════════════════════════════
+#  EXPANSION — every app/service/skill/library gets a full
+#  internal layout (src, include, ui, assets, tests, docs…),
+#  and every hardware family gets per-model driver folders.
+# ══════════════════════════════════════════════════════════════
+
+# Every native app: complete internal project layout
+for _app in sorted({p.split("/")[0] for p in TREE["native-apps"]}):
+    for _s in ["src/core", "src/services", "src/utils", "src/models",
+               "include/api", "include/internal", "ui/views", "ui/widgets",
+               "ui/controllers", "ui/viewmodels", "assets/icons",
+               "assets/sounds", "assets/localization", "tests/unit",
+               "tests/integration", "tests/e2e", "docs", "packaging"]:
+        TREE["native-apps"].append(f"{_app}/{_s}")
+
+# Every system service/daemon: src + config + tests + monitoring
+for _top in ["system/core-services", "system/daemons"]:
+    for _svc in sorted({p.split("/")[0] for p in TREE[_top]}):
+        for _s in ["src/handlers", "src/workers", "src/api", "config",
+                   "tests/unit", "tests/integration", "monitoring", "docs"]:
+            TREE[_top].append(f"{_svc}/{_s}")
+
+# Every Sky AI skill: handlers, prompts, examples, tests
+for _skill in sorted({p for p in TREE["sky-ai"] if p.startswith("skills/")}):
+    for _s in ["handlers", "prompts", "examples", "tests", "docs"]:
+        TREE["sky-ai"].append(f"{_skill}/{_s}")
+for _s in ["core/brain/tools", "core/brain/plugins", "voice/dialog-streaming",
+           "voice/speaker-identification", "nlu/intent-training",
+           "nlu/sentiment", "vision/face-recognition", "vision/gesture",
+           "learning/recommendations", "privacy/data-export",
+           "sdk/cli", "sdk/testing-harness", "tests/golden-dataset",
+           "tests/performance", "models/quantized", "models/tokenizers"]:
+    TREE["sky-ai"].append(_s)
+
+# Every library: include/src/tests/examples layout
+for _lib in sorted({p.split("/")[0] for p in TREE["libs"]}):
+    for _s in ["include", "src/core", "src/platform", "tests/unit",
+               "tests/integration", "examples", "docs", "fuzzing"]:
+        TREE["libs"].append(f"{_lib}/{_s}")
+
+# Hardware: per-chipset / per-model driver folders
+for _m in ["intel-gpu", "nvidia-rtx", "amd-radeon", "apple-silicon-gpu",
+           "virtio-gpu", "qemu-virtio"]:
+    TREE["drivers"].append(f"display/gpu/{_m}")
+for _m in ["usb-hid", "bluetooth-hid", "i2c-hid", "spi-touch",
+           "ps2", "serial-ports", "special-keys"]:
+    TREE["drivers"].append(f"input/{_m}")
+for _m in ["intel-wifi", "realtek", "broadcom", "qualcomm",
+           "virtio-net", "usb-tethering"]:
+    TREE["drivers"].append(f"network/{_m}")
+for _m in ["virtio-blk", "ahci", "nvme-queues", "mmc", "ufs"]:
+    TREE["drivers"].append(f"storage/{_m}")
+for _m in ["codecs", "hdmi-audio", "usb-headsets", "jack-detection"]:
+    TREE["drivers"].append(f"audio/{_m}")
+for _m in ["accelerometer", "gyroscope", "magnetometer", "barometer",
+           "light-sensor", "proximity", "temperature"]:
+    TREE["drivers"].append(f"hardware/sensors/{_m}")
+for _m in ["xhci", "ehci", "ohci", "usb4"]:
+    TREE["drivers"].append(f"hardware/usb/{_m}")
+for _m in ["wifi-bt-combo", "ble-beacons", "audio-codec-bt"]:
+    TREE["drivers"].append(f"hardware/bluetooth/{_m}")
+
+# Kernel: deeper subsystems (incl. the QEMU-bootable x86_32 port)
+TREE["kernel"] += [
+    "arch/x86_32", "arch/x86_32/gdt", "arch/x86_32/idt", "arch/x86_32/pic",
+    "arch/x86_32/pit", "arch/x86_32/apic", "arch/x86_32/boot",
+    "core/memory/paging", "core/memory/vm", "core/memory/kmalloc",
+    "core/memory/slab", "core/process/fork", "core/process/exec",
+    "core/scheduler/mlfq", "core/scheduler/load-balancer",
+    "core/interrupts", "core/ipc/message-queues", "core/ipc/shared-memory",
+    "core/ipc/pipes", "core/console", "core/tty",
+    "subsystems/terminal", "subsystems/shell", "subsystems/framebuffer",
+    "subsystems/elf-loader", "subsystems/initramfs", "subsystems/procfs",
+    "subsystems/devfs", "subsystems/sysfs", "drivers/vga", "drivers/serial",
+    "drivers/keyboard", "drivers/timer", "drivers/rtc", "drivers/pit",
+    "drivers/pic", "lib/kmath", "lib/ctype", "lib/stdio", "lib/stdlib",
+    "qemu", "qemu/configs", "qemu/scripts",
+]
+
+# Graphics / audio / networking / security / filesystem depth
+TREE["graphics"] += [f"compositor/{s}" for s in ["damage-tracking", "surface-tree", "input-routing", "xdg-shell", "layer-shell", "screenshot"]]
+TREE["graphics"] += [f"effects/{s}" for s in ["rounded-corners", "backdrop-blur", "shadows", "transparency", "animations/spring-physics"]]
+TREE["audio"] += [f"server/{s}" for s in ["streams", "routing", "devices", "latency"]] + ["codecs/opus", "codecs/flac", "codecs/aac"]
+TREE["networking"] += [f"stack/{s}" for s in ["arp", "icmp", "ipv6", "udp", "quic"]] + ["diagnostics/ping", "diagnostics/traceroute", "diagnostics/speedtest"]
+TREE["security"] += [f"authentication/{s}" for s in ["passwordless", "webauthn", "family-accounts"]] + ["sandboxing/profiles", "sandboxing/seccomp-like", "vault/backup", "audit-logs/viewer"]
+TREE["filesystem"] += [f"skyfs/{s}" for s in ["checksums", "encryption-at-rest", "deduplication", "trim"]] + ["tools/fsck", "tools/imaging"]
+
+# Web build depth
+TREE["web"] += [
+    "js/os/notifications", "js/os/widgets", "js/os/virtual-desktops",
+    "js/apps/paint", "js/apps/games", "js/apps/system", "js/apps/media",
+    "js/tests", "js/tests/e2e", "js/tests/skills",
+    "qemu", "qemu/configs", "qemu/images", "qemu/guest-agent",
+    "public/wallpapers", "public/avatars", "tools",
+]
+
+# Docs / testing / tools / installer depth
+TREE["docs"] += [f"qemu/{s}" for s in ["x86_64", "arm64", "riscv64", "headless-testing", "debugging"]]
+TREE["docs"] += [f"kernel/{s}" for s in ["memory", "scheduling", "interrupts", "drivers", "boot-process"]]
+TREE["docs"] += [f"sky-ai/{s}" for s in ["routines", "voice", "personality", "troubleshooting"]]
+TREE["testing"] += [f"qemu/{s}" for s in ["boot-tests", "serial-tests", "snapshot-tests"]]
+TREE["tools"] += [f"qemu/{s}" for s in ["image-builder", "serial-console", "snapshot-manager"]]
+TREE["installer"] += [f"automated/{s}" for s in ["kickstart", "preseed", "unattended"]]
+TREE["virtualization"] += ["images", "snapshots", "guest-tools", "qemu-integration"]
+
+# New DESCRIPTIONS for topped-level additions
+DESCRIPTIONS.update({
+    "qemu": "QEMU support: machine configs (x86_64/arm64/RISC-V), run scripts, headless serial boot tests and image builders — Sky OS boots and is testable in QEMU.",
+    "build": "Artifacts produced by `make kernel` / `make image` (git-ignored): the Sky kernel ELF/binary and the bootable floppy image `sky.img`.",
+})
 
 
 def write_readme(folder: Path, title: str) -> None:

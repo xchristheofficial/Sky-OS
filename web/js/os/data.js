@@ -16,6 +16,13 @@ export const APPS = [
   { id: "store",      name: "Sky Store",    icon: "🛍️", color: "linear-gradient(135deg,#f0abfc,#a21caf)", aliases: ["store", "app store", "shop", "market"], desc: "Get new apps" },
   { id: "weather",    name: "Weather",      icon: "⛅", color: "linear-gradient(135deg,#7dd3fc,#0284c7)", aliases: ["weather", "forecast"], desc: "Weather forecast" },
   { id: "clock",      name: "Clock",        icon: "🕐", color: "linear-gradient(135deg,#e2e8f0,#64748b)", aliases: ["clock", "stopwatch", "timer"], desc: "Time & stopwatch" },
+  { id: "paint",      name: "Sky Paint",    icon: "🎨", color: "linear-gradient(135deg,#f472b6,#9333ea)", aliases: ["paint", "drawing", "draw", "canvas", "art"], desc: "Draw & paint" },
+  { id: "games",      name: "Games",        icon: "🎮", color: "linear-gradient(135deg,#34d399,#047857)", aliases: ["games", "snake", "memory", "play game", "play snake"], desc: "Snake & Memory Match" },
+  { id: "task-manager", name: "Task Manager", icon: "📊", color: "linear-gradient(135deg,#fb7185,#9f1239)", aliases: ["task manager", "performance", "system monitor", "processes"], desc: "CPU, memory & running apps" },
+  { id: "contacts",   name: "Contacts",     icon: "👥", color: "linear-gradient(135deg,#2dd4bf,#0f766e)", aliases: ["contacts", "address book", "people"], desc: "Your people" },
+  { id: "disk-manager", name: "Disk Manager", icon: "💾", color: "linear-gradient(135deg,#a5b4fc,#4338ca)", aliases: ["disk manager", "storage", "disk", "space"], desc: "SkyFS storage & cleanup" },
+  { id: "backup",     name: "Sky Backup",   icon: "☁️", color: "linear-gradient(135deg,#7dd3fc,#0369a1)", aliases: ["backup", "restore", "snapshots"], desc: "Back up & restore Sky OS" },
+  { id: "help",       name: "Sky Help",     icon: "❓", color: "linear-gradient(135deg,#fde68a,#d97706)", aliases: ["help", "support", "faq", "questions"], desc: "Help & FAQ" },
 ];
 
 export const appById = (id) => APPS.find((a) => a.id === id);

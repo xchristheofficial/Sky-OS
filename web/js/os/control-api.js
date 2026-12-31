@@ -148,6 +148,8 @@ export function createControlApi({ wm, state, renderers, saveSettings, terminalR
       document.getElementById("shutdown-screen")?.classList.add("hidden");
       api.restart();
     },
+    /* Post a notification (toast + Notification Center entry). */
+    notify(text) { if (toast) toast(text); },
     flashScreen() {
       const f = document.getElementById("flash");
       if (!f) return;

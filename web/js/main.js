@@ -11,6 +11,10 @@ import {
 import {
   CalculatorApp, MusicApp, PhotosApp, CalendarApp, MailApp, StoreApp, WeatherApp, ClockApp,
 } from "./apps/apps-extra.js";
+import { PaintApp } from "./apps/apps-paint.js";
+import { GamesApp } from "./apps/apps-games.js";
+import { TaskManagerApp, DiskManagerApp, BackupApp, HelpApp, ContactsApp } from "./apps/apps-system.js";
+import { createNotifications } from "./os/notifications.js";
 import { createSkyAI } from "./sky-ai/brain.js";
 import { createVoice } from "./sky-ai/voice.js";
 import { mountSkyAIPanel } from "./sky-ai/ui.js";
@@ -37,11 +41,17 @@ function saveSettings(s) {
   } catch {}
 }
 
+let notif = null; // Notification Center (created after Sky AI panel below)
+
 function toast(text) {
   const t = document.createElement("div");
   t.className = "toast";
   t.textContent = text;
   $("toast-wrap").appendChild(t);
+  if (notif) {
+    const icon = text.startsWith("⏰") ? "⏰" : text.startsWith("📸") ? "📸" : text.startsWith("☁") ? "☁️" : text.startsWith("🔋") ? "🔋" : "✦";
+    notif.push("Sky OS", text.replace(/^(\S+\s*)/, ""), icon);
+  }
   setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; }, 2200);
   setTimeout(() => t.remove(), 2600);
   $("sr-live").textContent = text;
@@ -73,6 +83,8 @@ const renderers = {
   files: FilesApp, browser: BrowserApp, editor: EditorApp, terminal: TerminalApp, settings: SettingsApp,
   calculator: CalculatorApp, music: MusicApp, photos: PhotosApp, calendar: CalendarApp,
   mail: MailApp, store: StoreApp, weather: WeatherApp, clock: ClockApp,
+  paint: PaintApp, games: GamesApp, "task-manager": TaskManagerApp,
+  "disk-manager": DiskManagerApp, backup: BackupApp, help: HelpApp, contacts: ContactsApp,
 };
 
 /* ── Window manager + taskbar ── */
@@ -110,12 +122,15 @@ const voice = createVoice({
   onWake: () => { aiPanel && aiPanel.openPanel(); },
 });
 aiPanel = mountSkyAIPanel({ ai, voice });
+notif = createNotifications(state);
 
 window.SkyOS = {
   api, state, wm, ai, voice,
   aiSay: (text) => aiPanel.handleUserText(text),
   aiListen: () => { aiPanel.openPanel(); voice.listenOnce(); },
   aiWake: () => { aiPanel.openPanel(); voice.startWakeWord(); },
+  toggleNotifications: () => notif && notif.toggle(),
+  notify: (text) => toast(text),
 };
 
 /* ── Desktop icons ── */
@@ -166,7 +181,12 @@ function renderControlCenter() {
   $("tray-wifi").textContent = state.airplane ? "✈️" : state.wifi ? "📶" : "🚫";
   $("tray-volume").textContent = state.muted || state.volume === 0 ? "🔇" : state.volume < 50 ? "🔉" : "🔊";
   $("cc-battery").textContent = "Battery — Sky OS power OK";
-  if (navigator.getBattery) navigator.getBattery().then((b) => { $("cc-battery").textContent = `Battery ${Math.round(b.level * 100)}%${b.charging ? " · Charging ⚡" : ""}`; }).catch(() => {});
+  if (navigator.getBattery) navigator.getBattery().then((b) => {
+    const batt = `Battery ${Math.round(b.level * 100)}%${b.charging ? " · Charging ⚡" : ""}`;
+    $("cc-battery").textContent = batt;
+    const wv = $("widget-battery-val");
+    if (wv) { wv.textContent = Math.round(b.level * 100) + "%"; $("widget-battery-sub").textContent = b.charging ? "Charging ⚡" : "Sky power management"; }
+  }).catch(() => {});
 }
 document.querySelectorAll(".cc-toggle").forEach((b) => b.onclick = () => {
   const k = b.dataset.toggle;
@@ -179,7 +199,7 @@ $("tray-cc").onclick = () => {
   $("start-menu").classList.add("hidden");
   renderControlCenter();
 };
-api.onChange(() => renderControlCenter());
+api.onChange(() => { renderControlCenter(); notif && notif.render(); });
 
 /* ── Clock ── */
 function tickClocks() {
@@ -189,6 +209,13 @@ function tickClocks() {
   $("clock-date").textContent = n.toLocaleDateString(undefined, { month: "numeric", day: "numeric", year: "numeric" });
   $("lock-time").textContent = t;
   $("lock-date").textContent = n.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const wt = $("widget-time");
+  if (wt) {
+    wt.textContent = t;
+    $("widget-date").textContent = n.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+    $("widget-cal-month").textContent = n.toLocaleDateString(undefined, { month: "long" }).toUpperCase();
+    $("widget-cal-day").textContent = n.getDate();
+  }
 }
 setInterval(tickClocks, 10000);
 
@@ -196,6 +223,8 @@ setInterval(tickClocks, 10000);
 $("task-ai").onclick = () => aiPanel.togglePanel();
 $("ai-widget").onclick = () => aiPanel.openPanel();
 $("ai-widget").onkeydown = (e) => { if (e.key === "Enter") aiPanel.openPanel(); };
+$("widget-weather").onclick = () => api.openApp("weather");
+$("widget-calendar").onclick = () => api.openApp("calendar");
 $("task-search").onclick = () => {
   $("start-menu").classList.remove("hidden");
   setTimeout(() => $("start-search-input").focus(), 50);

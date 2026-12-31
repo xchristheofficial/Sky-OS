@@ -14,3 +14,10 @@ __pycache__/
 Thumbs.db
 *.log
 .env
+
+# Native kernel build artifacts (sources build these via `make kernel`)
+*.img
+*.bin
+*.elf
+*.o
+build/qemu-test.log

@@ -317,3 +317,67 @@ body.night-light #desktop{filter:sepia(.35) saturate(.85) hue-rotate(-12deg)}
   .files-side,.set-side,.notes-side{width:130px}
   #lock-time{font-size:58px}
 }
+
+/* ══ Desktop widgets ══ */
+#desktop-widgets{position:absolute;right:18px;top:96px;z-index:3;display:flex;flex-direction:column;gap:10px;width:200px}
+.widget{padding:13px 16px;border-radius:16px;background:#0b122633;border:1px solid #ffffff2a;backdrop-filter:blur(14px);color:#fff;transition:.2s}
+.widget[role="button"]{cursor:pointer}
+.widget[role="button"]:hover{transform:translateY(-2px);background:#0b122655}
+.widget-big{font-size:34px;font-weight:200;line-height:1.1}
+.widget-big-sm{font-size:24px;font-weight:300}
+.widget-small{font-size:12px;opacity:.8;margin-top:2px}
+.widget-row{display:flex;align-items:center;gap:10px}
+.widget-icon{font-size:26px}
+
+/* ══ Notifications ══ */
+#notifications-panel{right:12px;bottom:68px;width:min(360px,94vw);padding:16px;max-height:55vh;display:flex;flex-direction:column;animation:popR .18s ease}
+.notif-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+#notif-list{overflow-y:auto}
+.notif-item{display:flex;gap:11px;padding:11px 8px;border-bottom:1px solid #ffffff17;font-size:13.5px;align-items:flex-start}
+.notif-icon{font-size:20px;flex:none}
+.bell-btn{position:relative}
+.notif-badge{display:none;position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:99px;background:#f43f5e;color:#fff;font-size:10.5px;font-weight:700;place-items:center;padding:0 4px}
+.notif-badge.show{display:grid}
+
+/* ══ Paint ══ */
+.paint-toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:12px}
+.paint-tools{display:flex;gap:6px;flex-wrap:wrap}
+.paint-tools button{padding:8px 11px;border-radius:9px;background:#ffffff14;font-size:13px;border:1px solid transparent}
+.paint-tools button.sel{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+.paint-colors{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.swatch.sm{width:26px;height:26px;border-width:2px}
+.paint-colors input[type="color"]{width:34px;height:34px;border:none;border-radius:9px;background:none;cursor:pointer;padding:0}
+.paint-size{display:flex;gap:8px;align-items:center;font-size:13px}
+.paint-size input{accent-color:var(--accent)}
+.paint-canvas-wrap{background:#fff;border-radius:12px;overflow:hidden;line-height:0}
+#paint-canvas{width:100%;height:auto;cursor:crosshair;touch-action:none}
+
+/* ══ Games ══ */
+.snake-wrap{display:flex;flex-direction:column;align-items:center;gap:8px}
+#sn-canvas{background:#0b1120;border-radius:12px;outline:none;max-width:100%}
+.dpad{display:grid;grid-template-columns:repeat(3,52px);gap:6px;justify-items:center}
+.dpad button{width:52px;height:44px;border-radius:12px;background:#ffffff16;font-size:17px}
+.dpad button:hover{background:#ffffff2a}
+.memory-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-width:420px;margin:0 auto}
+.mem-card{aspect-ratio:1;border-radius:14px;background:linear-gradient(135deg,#38bdf833,#a78bfa33);border:1px solid #ffffff2a;font-size:30px;transition:.3s;color:#fff}
+.mem-card:hover{transform:scale(1.04)}
+.mem-card.open{background:#ffffff20}
+.mem-card.matched{background:linear-gradient(135deg,#22c55e55,#0ea5e955);border-color:#22c55e}
+
+/* ══ Task Manager / Disk / FAQ ══ */
+.tm-graph{width:100%;height:auto;border-radius:10px;border:1px solid #ffffff1c}
+.tm-label{font-size:13px;opacity:.85;margin-top:5px;text-align:center}
+.tm-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;background:#ffffff0d;margin-bottom:7px;font-size:14px}
+.tm-num{width:82px;text-align:right;font-variant-numeric:tabular-nums;opacity:.9}
+.tm-tag{font-size:11px;padding:4px 10px;border-radius:99px;background:#ffffff18;opacity:.75}
+.disk-bar{display:flex;height:26px;border-radius:99px;overflow:hidden;background:#ffffff14;margin-top:14px}
+.disk-bar span{display:block;height:100%}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:9px}
+.faq-item{background:#ffffff0d;border:1px solid #ffffff1a;border-radius:12px;padding:13px 16px;margin-bottom:9px}
+.faq-item summary{cursor:pointer;font-weight:600;font-size:14.5px}
+.faq-item p{font-size:13.5px;line-height:1.6;opacity:.88}
+
+@media (max-width:720px){
+  #desktop-widgets{display:none}
+  .memory-grid{grid-template-columns:repeat(4,1fr)}
+}

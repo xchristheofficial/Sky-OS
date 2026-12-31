@@ -153,6 +153,57 @@ export function createSkyAI({ api }) {
       return "Nothing is open right now.";
     }
 
+    /* ── Routines (multi-action macros) ── */
+    if (has("good morning")) {
+      api.setTheme("light"); api.setWallpaper(0);
+      api.openApp("weather"); api.openApp("calendar"); api.openApp("music");
+      setTimeout(() => globalThis.__skyMusic && globalThis.__skyMusic("play"), 500);
+      return "🌅 Good morning! Light mode on ☀️, Aurora wallpaper set, Weather + Calendar open, and music is playing. Have a sky-bright day!";
+    }
+    if (has("good night", "bedtime")) {
+      api.setTheme("dark"); api.setNightLight(true); api.setVolume(12);
+      setTimeout(() => api.lock(), 900);
+      return "🌙 Good night! Dark mode + night light on, volume down to 12% — locking Sky OS in a moment. Sleep well ✦";
+    }
+    if (has("movie night")) {
+      api.setTheme("dark"); api.setNightLight(true);
+      api.openApp("browser");
+      return "🍿 Movie night mode: dark theme + night light on 🌙 and Sky Browser open. Grab the popcorn!";
+    }
+    if (has("focus mode", "work mode", "study mode")) {
+      api.setToggle("dnd", true);
+      api.openApp("editor"); api.openApp("calendar");
+      return "🎯 Focus mode on 🔕 — notifications silenced, Notes + Calendar open. Lock in!";
+    }
+    if (has("notification")) {
+      globalThis.SkyOS?.toggleNotifications?.();
+      return "🔔 Opening your Notification Center — reminders and system events land there.";
+    }
+    if (has("back up", "backup")) {
+      api.openApp("backup");
+      return "☁️ Opening Sky Backup — press “Back up now” to snapshot your settings & notes, or download a .json backup.";
+    }
+
+    /* ── Reminders ── */
+    const remM = text.match(/remind me in (\d+)\s*(second|minute|hour)s?\s*(?:to\s+)?(.+)?/);
+    if (remM) {
+      const n = parseInt(remM[1], 10);
+      const unitMs = remM[2] === "hour" ? 3600000 : remM[2] === "minute" ? 60000 : 1000;
+      const what = remM[3] || "something important";
+      setTimeout(() => api.notify && api.notify(`⏰ Reminder: ${what}`), n * unitMs);
+      return `⏰ Reminder set: in ${n} ${remM[2]}${n === 1 ? "" : "s"} I'll remind you${remM[3] ? " to " + remM[3] : ""}.`;
+    }
+
+    /* ── Open several apps at once: “open Files and Terminal” ── */
+    if (has("open", "launch") && text.includes(" and ")) {
+      const found = APPS.filter((a) => a.name.toLowerCase() === text || a.aliases.some((al) => text.includes(al) && !text.includes("dark") || a.name.toLowerCase().split(" ").some((w) => w.length > 3 && text.includes(w))));
+      const uniq = [...new Map(found.map((a) => [a.id, a])).values()].filter((a) => a.id !== "sky-ai");
+      if (uniq.length >= 2) {
+        uniq.slice(0, 4).forEach((a) => api.openApp(a.id));
+        return `Opening ${uniq.slice(0, 4).map((a) => a.icon + " " + a.name).join(" + ")} for you.`;
+      }
+    }
+
     /* ── Combined: “open X and <do Y>” — open first, then apply the extra ── */
     if (has("open", "launch", "start")) {
       const app = findAppByName(text) || APPS.find((a) => a.aliases.some((al) => text.includes(al)));

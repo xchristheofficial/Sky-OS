@@ -16,3 +16,23 @@ check:
 # Regenerate the complete OS folder structure (517 dirs)
 structure:
 	python3 tools/generate_structure.py
+
+# ── Native kernel + QEMU ──────────────────────────────────────
+.PHONY: kernel image qemu qemu-test unicorn-test clean-kernel
+
+kernel:
+	$(MAKE) -C kernel
+
+image: kernel
+
+qemu:
+	./qemu/run.sh
+
+qemu-test:
+	bash qemu/test-boot.sh
+
+unicorn-test:
+	python3 qemu/test-unicorn.py
+
+clean-kernel:
+	$(MAKE) -C kernel clean
