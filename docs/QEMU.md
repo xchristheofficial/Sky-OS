@@ -4,7 +4,8 @@ Sky OS now ships a **real native kernel** that boots in QEMU: a stage-1
 bootloader (SeaBIOS → protected mode) loads the freestanding x86_32
 SkyKernel, which brings up VGA text mode, the COM1 serial console, the
 PS/2 keyboard, PIT timer and CMOS RTC, then runs the interactive
-**Sky Shell**. This page is the complete testing guide.
+graphical desktop + Sky Shell (in its Terminal app, or as the text
+fallback on display-less emulators). This page is the complete testing guide.
 
 ## Quick start
 
@@ -14,7 +15,8 @@ make qemu          # boot it in a QEMU window (64 MiB, floppy, SeaBIOS)
 make qemu-test     # headless boot test over serial (CI-friendly)
 ```
 
-At the `sky@skyos:~$` prompt try: `help`, `skyfetch`, `ls`, `date`,
+On the desktop, open the **Terminal** app (it auto-opens at boot) and at
+the `sky@skyos:~$` prompt try: `help`, `skyfetch`, `ls`, `date`,
 `uptime`, `echo hello`, `sky-ai`, `beep`, `shutdown`.
 
 ## Install QEMU
@@ -45,6 +47,9 @@ make kernel  ─►  build/bootloader/boot.bin   512-byte stage-1 (0xAA55 assert
   `keyboard.c` (PS/2 scancode set 1), `timer.c` (PIT 1000 Hz), `rtc.c` (CMOS)
 - `kernel/subsystems/terminal/` — unified console: VGA **and** serial, `kprintf`
 - `kernel/subsystems/shell/` — Sky Shell (keyboard + serial input, 20+ commands)
+- `kernel/subsystems/gui/` — graphical desktop (window manager + 7 apps);
+  its Terminal app mirrors the prompt to serial, so headless tests below
+  keep working unchanged when the desktop owns the display
 - `kernel/lib/kstring.c` — freestanding string/memory (no libc below the kernel)
 
 ## Run variants

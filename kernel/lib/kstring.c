@@ -77,3 +77,9 @@ void kstrlower(char *s) {
         if (*s >= 'A' && *s <= 'Z') *s = (char)(*s - 'A' + 'a');
     }
 }
+
+/* Standard names: gcc may emit memset/memcpy libcalls for aggregate
+ * copies even with -fno-builtin; route them to the kmem routines. */
+void *memset(void *dst, int value, size_t n) { return kmemset(dst, value, n); }
+void *memcpy(void *dst, const void *src, size_t n) { return kmemcpy(dst, src, n); }
+int memcmp(const void *a, const void *b, size_t n) { return kmemcmp(a, b, n); }

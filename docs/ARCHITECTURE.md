@@ -18,11 +18,18 @@ if one appears. Sky OS boots from `build/sky.img` on hardware or in QEMU
    - `core/` — boot sequence, scheduler/memory/process subsystem folders
    - `drivers/` — running code: `vga.c` (text mode 0xB8000), `serial.c`
      (16550 COM1), `keyboard.c` (PS/2 scancodes), `timer.c` (PIT 1000 Hz),
-     `rtc.c` (CMOS), `pci.c` (config-space enumeration), `ata.c` (IDE PIO)
+     `rtc.c` (CMOS), `pci.c` (config-space enumeration), `ata.c` (IDE PIO),
+     `framebuffer.c` (Bochs VBE 1024x768x32 linear mode), `mouse.c` (PS/2 aux)
    - `lib/kstring.c` — freestanding string/memory (no libc below the kernel)
    - `subsystems/terminal/` — unified VGA+serial console, `kprintf`
      (`%s %d %u %x %c`, `%02u` padding)
    - `subsystems/shell/` — Sky Shell over keyboard **and** serial
+   - `subsystems/gui/` — the graphical desktop: window manager (drag,
+     minimize/maximize/close, z-order, focus), splash screen, wallpaper,
+     desktop icons, taskbar + start menu + live clock, mouse cursor
+     overlay, and 7 native apps (Terminal, Files, Sky AI chat, Paint,
+     System Monitor with live CPU graph, Settings themes, About).
+     Rendering is damage-based (full redraw only on change).
 3. **Drivers** (`drivers/`) — the full device-driver tree: GPU/display
    (Intel/NVIDIA/AMD/virtio per-model folders), input + biometrics, audio,
    network, storage, USB/PCI/ACPI platform, sensors, Bluetooth, camera.
@@ -52,7 +59,7 @@ if one appears. Sky OS boots from `build/sky.img` on hardware or in QEMU
 
 | Tree | Folders | Where |
 |---|---|---|
-| Canonical (in git) | 8,535 | this repo (`tools/generate_structure.py`) |
+| Canonical (in git) | 8,539 | this repo (`tools/generate_structure.py`) |
 | Full deployment matrix | 274,992 generated | `make full-tree` → `./generated-tree` (git-ignored) |
 
 The full matrix is every maintained combination — locale × component,
@@ -68,10 +75,17 @@ the repo effectively uncloneable; the generator is the source of truth.
 SeaBIOS ─► Sky Boot (int13h load 160 sectors, A20, GDT, CR0.PE, far jump)
         ─► kernel/arch/x86_32/boot.S (stack, BSS zero)
         ─► kernel_main: serial → VGA banner → PIT/PS2/PCI/ATA init
-                       → RTC boot log → Sky Shell (keyboard + serial)
+                       → RTC boot log → Bochs-VBE framebuffer probe
+        ├─ display present → splash → graphical desktop
+        │                    (Terminal app mirrors the shell prompt to
+        │                     serial, so headless tests still drive it)
+        └─ no display      → Sky Shell (keyboard + serial)
         ─► shell commands: help skyfetch ls date uptime pci disk
                            sky-ai qemu beep reboot shutdown
 ```
 
 Verified by `qemu/test-boot.sh` (real QEMU, headless serial assertions)
 and `qemu/test-unicorn.py` (CPU-emulator fallback, 12/12 checks).
+The desktop itself was verified interactively under CPU emulation with
+VBE/PS2 device emulation: window management, Terminal-app commands,
+Sky AI app launching and Paint strokes all exercised end-to-end.

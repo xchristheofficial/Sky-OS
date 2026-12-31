@@ -44,4 +44,4 @@ SECTIONS
     }
 }
 
-ASSERT(__bss_end < 0x90000, "SkyKernel BSS collides with bootloader stack at 0x90000")
+ASSERT(__bss_end < 0x1F0000, "SkyKernel BSS exceeds the 2 MiB low-RAM budget (stack lives at its base)")

@@ -44,7 +44,10 @@ void keyboard_init(void) {
 }
 
 int keyboard_getc(void) {
-    if ((inb(KB_STATUS) & 0x01) == 0) return 0; /* nothing waiting */
+    uint8_t st = inb(KB_STATUS);
+    if ((st & 0x01) == 0) return 0; /* nothing waiting */
+    if (st & 0x20) return 0;        /* front byte is MOUSE data - leave it
+                                     * for mouse_poll() (PS/2 bit5) */
     uint8_t sc = inb(KB_DATA);
 
     if (sc == 0xE0) { g_extended = 1; return 0; }        /* ext prefix */
