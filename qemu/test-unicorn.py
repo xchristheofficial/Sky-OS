@@ -92,7 +92,7 @@ def serial_port_write(port, value):
         feed_next_command_if_prompted()
     elif port == 0x92:  # A20 fast gate
         state["a20"] = value
-    elif port in (0xB004, 0x604) and value in (0x2000, 0x2002):
+    elif port in (0xB004, 0x604) and value in (0x2000, 0x2002, 0x3C00):
         state["shutdown"] = True
     elif port == 0x8900 and value == 0x3400:
         state["shutdown"] = True

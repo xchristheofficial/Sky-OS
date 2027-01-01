@@ -164,10 +164,12 @@ def probe_term_input():
         report = (
             "symbols " + " ".join(fmt(s) for s in (
                 "_start", "__bss_start", "__bss_end", "stack_top",
-                "term_input_len", "term_input", "term_lines", "kernel_main")) + "\n"
+                "term_input_len", "term_input", "term_lines", "term_count",
+                "g_need_render", "win_anim_mode", "kernel_main")) + "\n"
             f"@0x10000={dump(0x10000, 64)}\n"
             f"@bss_start={dump(syms.get('__bss_start', 0), 32)}\n"
             f"@term_input_len={dump(syms.get('term_input_len', 0), 96)}\n"
+            f"@term_count={dump(syms.get('term_count', 0), 4)}\n"
         )
         mon.close()
         return report.encode()
@@ -354,11 +356,16 @@ def main():
             print(f"  {'ok' if ok else 'no-prompt'}  `{cmd}`")
 
         driver.send("shutdown\n")
-        try:
-            proc.wait(timeout=15)
-            powered_off = proc.returncode is not None
-        except subprocess.TimeoutExpired:
-            powered_off = False
+        # Keep draining the serial socket while QEMU powers off, so
+        # the echo + "Shutting down" lines land in the transcript
+        # (a bare proc.wait would leave the socket unread and blind).
+        powered_off = False
+        _dl = time.time() + 15
+        while time.time() < _dl:
+            if proc.poll() is not None:
+                powered_off = True
+                break
+            driver._pump(0.5)
     except Exception:
         driver_error = traceback.format_exc()
         print(driver_error, file=sys.stderr)
@@ -406,22 +413,22 @@ def main():
         # NOTE: GitHub keeps only the first ~10 titled annotations per
         # check run — emit the most valuable diagnostics first.
         annotate("QemuTermProbeB64", term_probe[-2500:])
-        annotate("QemuDriverErrorB64", driver_error.encode())
-        annotate("QemuSerialLogHeadB64", raw[:2000])
-        annotate("QemuSerialLogTailB64", raw[-3000:])
-        err_f.close()
-        annotate("QemuStderrTailB64", ERR_LOG.read_bytes()[-2000:] if ERR_LOG.exists() else b"")
-        annotate("QemuDebugSize", str(DEBUG_LOG.stat().st_size if DEBUG_LOG.exists() else -1).encode())
-        annotate("QemuDebugTailB64", DEBUG_LOG.read_bytes()[-3000:] if DEBUG_LOG.exists() else b"")
         annotate("QemuMonitorB64", monitor_info[-3000:])
         annotate("QemuVgaTextB64", vga_text.encode()[:3000])
-        annotate("QemuLoadReportB64", load_report.encode())
-        annotate("QemuDebugHeadB64", DEBUG_LOG.read_bytes()[:3000] if DEBUG_LOG.exists() else b"")
         if DEBUG_LOG.exists():
             dbg = DEBUG_LOG.read_bytes().decode("utf-8", "replace").splitlines()
             exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln
                    or "v=0d" in ln][:24]
             annotate("QemuExceptionsB64", "\n".join(exc).encode())
+        annotate("QemuDriverErrorB64", driver_error.encode())
+        annotate("QemuSerialLogTailB64", raw[-3000:])
+        annotate("QemuSerialLogHeadB64", raw[:2000])
+        annotate("QemuDebugTailB64", DEBUG_LOG.read_bytes()[-3000:] if DEBUG_LOG.exists() else b"")
+        annotate("QemuDebugSize", str(DEBUG_LOG.stat().st_size if DEBUG_LOG.exists() else -1).encode())
+        err_f.close()
+        annotate("QemuStderrTailB64", ERR_LOG.read_bytes()[-2000:] if ERR_LOG.exists() else b"")
+        annotate("QemuLoadReportB64", load_report.encode())
+        annotate("QemuDebugHeadB64", DEBUG_LOG.read_bytes()[:3000] if DEBUG_LOG.exists() else b"")
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
