@@ -939,7 +939,11 @@ static void ai_draw(Window *w, int cx, int cy, int cw, int ch) {
 /* ── Paint app ── */
 #define PAINT_W 560
 #define PAINT_H 320
-static uint32_t paint_canvas[PAINT_W * PAINT_H];
+/* Canvas pixels are stored as palette indices (0 = paper, 1..10 =
+ * PAINT_COLORS), NOT 32-bit colours: the kernel's BSS must end below
+ * 0x9FC00 (plain RAM -- everything above is VGA aperture / BIOS ROM),
+ * and a uint32 canvas alone would blow that budget by ~0.5 MB. */
+static uint8_t paint_canvas[PAINT_W * PAINT_H];
 static int paint_ready = 0;
 static uint32_t paint_color = COL(15, 23, 42);
 static int paint_brush = 3;
@@ -954,9 +958,20 @@ static const uint32_t PAINT_COLORS[10] = {
 };
 static const int PAINT_SIZES[3] = { 2, 4, 7 };
 
+static uint32_t paint_index_color(uint8_t idx) {
+    return idx == 0 ? COL(250, 250, 252) : PAINT_COLORS[idx - 1];
+}
+
+static uint8_t paint_color_index(uint32_t c) {
+    if (c == COL(250, 250, 252)) return 0;
+    for (int i = 0; i < 10; i++)
+        if (PAINT_COLORS[i] == c) return (uint8_t)(i + 1);
+    return 1;   /* unreachable: paint_color only takes palette values */
+}
+
 static void paint_ensure(void) {
     if (paint_ready) return;
-    for (int i = 0; i < PAINT_W * PAINT_H; i++) paint_canvas[i] = COL(250, 250, 252);
+    for (int i = 0; i < PAINT_W * PAINT_H; i++) paint_canvas[i] = 0;   /* 0 = paper */
     paint_ready = 1;
 }
 
@@ -978,12 +993,13 @@ static void paint_size_center(Window *w, int i, int *x, int *y) {
 static void paint_stamp_canvas(int px, int py) {
     /* stamp into canvas buffer only (used while full-rendering) */
     int r = paint_brush;
+    uint8_t idx = paint_color_index(paint_color);
     for (int dy = -r; dy <= r; dy++)
         for (int dx = -r; dx <= r; dx++) {
             if (dx * dx + dy * dy > r * r) continue;
             int x = px + dx, y = py + dy;
             if (x < 0 || y < 0 || x >= PAINT_W || y >= PAINT_H) continue;
-            paint_canvas[y * PAINT_W + x] = paint_color;
+            paint_canvas[y * PAINT_W + x] = idx;
         }
 }
 
@@ -1070,8 +1086,8 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
         if (cwid > 0 && chgt > 0) {
             for (int yy2 = 0; yy2 < chgt; yy2++) {
                 volatile uint32_t *dst = &fb->pixels[(dy0 + yy2) * fb->pitch_pixels + dx0];
-                const uint32_t *src = &paint_canvas[(sy0 + yy2) * PAINT_W + sx0];
-                for (int xx2 = 0; xx2 < cwid; xx2++) dst[xx2] = src[xx2];
+                const uint8_t *src = &paint_canvas[(sy0 + yy2) * PAINT_W + sx0];
+                for (int xx2 = 0; xx2 < cwid; xx2++) dst[xx2] = paint_index_color(src[xx2]);
             }
         }
     }

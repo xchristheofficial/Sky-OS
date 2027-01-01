@@ -44,4 +44,12 @@ SECTIONS
     }
 }
 
-ASSERT(__bss_end < 0x1F0000, "SkyKernel BSS exceeds the 2 MiB low-RAM budget (stack lives at its base)")
+/* BSS must live entirely in plain RAM below 0x9FC00. Above it lie the
+ * EBDA (~0x9FC00), the VGA aperture (0xA0000-0xBFFFF) and the BIOS ROM
+ * alias (0xF0000-0xFFFFF) -- read-only or device memory where BSS
+ * writes silently vanish on real hardware (this was the "terminal
+ * input garbled under QEMU but fine under Unicorn" bug: term_input_len
+ * sat at 0xF2520 inside SeaBIOS's ROM strings). Fail the build loudly
+ * rather than boot a kernel whose top-of-BSS variables are frozen. */
+ASSERT(__bss_end <= 0x9FC00, "SkyKernel BSS must end at or below 0x9FC00 (plain RAM ends there; above is EBDA/VGA/BIOS-ROM)")
+ASSERT(_start == 0x10000, "kernel entry _start must be the first bytes of the image (the bootloader jumps to 0x10000)")

@@ -30,11 +30,14 @@ _start:
     xorl    %ebp, %ebp
     andl    $-16, %esp              /* ABI requires 16-byte alignment */
 
-    /* Zero .bss (linker symbols bracketing the segment). */
+    /* Zero .bss (linker symbols bracketing the segment). cld first:
+     * DF state is the caller's business and a foreign loader might
+     * leave it set, which would store backwards and zero nothing. */
     movl    $__bss_start, %edi
     movl    $__bss_end, %ecx
     subl    %edi, %ecx
     xorl    %eax, %eax
+    cld
     rep stosb
 
     /* Hand over to C. kernel_main() runs the Sky Shell forever. */
