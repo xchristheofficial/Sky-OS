@@ -91,6 +91,7 @@ int keyboard_getc(void) {
         if (b == 'c') return KEY_CTRL_C;
         if (b == 'v') return KEY_CTRL_V;
         if (b == 'x') return KEY_CTRL_X;
+        if (b == 'f') return KEY_CTRL_F;
         return 0;
     }
     return (unsigned char)c;
