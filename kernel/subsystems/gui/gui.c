@@ -182,12 +182,12 @@ static void draw_sparkle(int cx, int cy, int r, uint32_t color) {
 }
 
 /* ── themes & apps ── */
-typedef struct { uint32_t top, bot, accent, glow; const char *name; int stars; uint32_t ridge; } Theme;
+typedef struct { uint32_t top, bot, accent, glow; const char *name; int stars; uint32_t ridge; int sun; } Theme;
 static const Theme THEMES[4] = {
-    { COL(38, 34, 96),   COL(10, 60, 92),   COL(56, 189, 248), COL(125, 211, 252), "Aurora",   130, COL(27, 25, 72) },
-    { COL(8, 120, 160),  COL(10, 48, 84),   COL(45, 212, 191), COL(153, 246, 228), "Ocean",    40,  COL(5, 42, 66) },
-    { COL(110, 38, 62),  COL(28, 24, 68),   COL(251, 191, 36), COL(253, 186, 116), "Sunset",   60,  COL(32, 18, 58) },
-    { COL(71, 85, 105),  COL(13, 20, 36),   COL(148, 163, 184), COL(203, 213, 225), "Graphite", 0,   COL(8, 12, 24) },
+    { COL(38, 34, 96),   COL(10, 60, 92),   COL(56, 189, 248), COL(125, 211, 252), "Aurora",   130, COL(27, 25, 72), 0 },
+    { COL(8, 120, 160),  COL(10, 48, 84),   COL(45, 212, 191), COL(153, 246, 228), "Ocean",    40,  COL(5, 42, 66), 0 },
+    { COL(110, 38, 62),  COL(28, 24, 68),   COL(251, 191, 36), COL(253, 186, 116), "Sunset",   60,  COL(32, 18, 58), 1 },
+    { COL(71, 85, 105),  COL(13, 20, 36),   COL(148, 163, 184), COL(203, 213, 225), "Graphite", 0,   COL(8, 12, 24), 0 },
 };
 static int theme_idx = 0;
 static uint32_t g_accent = COL(56, 189, 248);
@@ -223,6 +223,7 @@ static Window g_windows[APP_COUNT];
 static int g_zorder[APP_COUNT];
 static int g_zcount = 0;
 static int g_start_open = 0;
+static int hover_icon = -1, hover_menu_row = -1;
 static int g_need_render = 1;
 static int g_fw = 1024, g_fh = 768;
 static int g_blink = 1;
@@ -595,8 +596,16 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     /* toolbar: light gradient strip with a hairline base */
     fb_fill_rounded_gradient(cx, cy, cw, 34, 6, COL(241, 245, 249), COL(203, 213, 225));
     fb_fill_rect(cx, cy + 34, cw, 1, COL(203, 213, 225));
-    const char *path = files_depth ? files_dir : "Sky OS";
-    dtext(cx + 12, cy + 12, path, COL(15, 23, 42), 1, cx, cw);
+    if (files_depth > 0) {
+        /* up button + breadcrumb: Sky OS / <dir> */
+        fb_fill_rounded(cx + 8, cy + 6, 22, 22, 7, COL(255, 255, 255));
+        draw_line(cx + 14, cy + 16, cx + 19, cy + 11, COL(71, 85, 105), 2);
+        draw_line(cx + 19, cy + 11, cx + 24, cy + 16, COL(71, 85, 105), 2);
+        dtext(cx + 38, cy + 12, "Sky OS / ", COL(100, 116, 139), 1, cx, cw);
+        dtext(cx + 38 + fb_text_width("Sky OS / ", 1), cy + 12, files_dir, COL(15, 23, 42), 1, cx, cw);
+    } else {
+        dtext(cx + 12, cy + 12, "Sky OS", COL(15, 23, 42), 1, cx, cw);
+    }
     dtext(cx + cw - 62, cy + 12, "SkyFS", COL(100, 116, 139), 1, cx, cw);
 
     int n = 0;
@@ -646,7 +655,17 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
 }
 
 static void files_click(int mx, int my) {
-    (void)mx; /* rows span the full content width */
+    /* up button (toolbar, only shown below the root) */
+    if (files_depth > 0) {
+        Window *w = &g_windows[APP_FILES];
+        if (mx >= w->x + 2 + 8 && mx < w->x + 2 + 30 && my >= w->y + TITLE_H + 6 && my < w->y + TITLE_H + 28) {
+            files_depth = 0;
+            files_dir[0] = '\0';
+            g_need_render = 1;
+            return;
+        }
+    }
+    /* rows span the full content width */
     for (int i = 0; i < files_row_count; i++) {
         if (my >= files_row_y[i] && my < files_row_y[i] + files_row_h[i]) {
             int idx = files_row_idx[i];
@@ -1094,10 +1113,21 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
     draw_text_tracked(cx + 16, y, "CPU HISTORY", COL(71, 85, 105), 1, 2);
     y += 16;
     int gw = cw - 32, gh = 84;
-    /* dark rounded graph panel with quarter gridlines */
+    /* dark rounded graph panel with quarter gridlines + axis labels */
     fb_fill_rounded(cx + 16, y, gw, gh, 10, COL(15, 23, 42));
     for (int gp = 25; gp <= 75; gp += 25)
         fb_fill_rect(cx + 20, y + gh * gp / 100, gw - 8, 1, COL(51, 65, 85));
+    {
+        static const char *LAB[5] = { "100", "75", "50", "25", "0" };
+        for (int li = 0; li < 5; li++) {
+            int gp = 100 - li * 25;
+            int ly = y + gh * (100 - gp) / 100;
+            if (ly < y + 3) ly = y + 3;
+            if (ly > y + gh - 11) ly = y + gh - 11;
+            int lw = fb_text_width(LAB[li], 1);
+            fb_draw_text(cx + 16 + gw - 8 - lw, ly, LAB[li], COL(148, 163, 184), 1);
+        }
+    }
     int bw = gw / 90;
     if (bw < 1) bw = 1;
     for (int i = 0; i < cpu_hist_n; i++) {
@@ -1111,26 +1141,43 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
     fb_fill_rect(cx + 20, y + gh - 3, gw - 8, 1, COL(100, 116, 139));
     y += gh + 16;
 
-    /* CPU load readout at double size */
-    fb_draw_text(cx + 16, y, "CPU", COL(15, 23, 42), 2);
-    char pct[16];
-    pct[0] = '\0';
-    { char tmp[16]; fmt_u32(tmp, (unsigned)cpu_load); kstrcat(pct, tmp); }
-    kstrcat(pct, "%");
-    fb_draw_text(cx + 16 + fb_text_width("CPU ", 2), y, pct,
-                 cpu_load > 75 ? COL(220, 38, 38) : COL(15, 23, 42), 2);
-    y += 30;
+    /* stat cards: CPU load / guest RAM / uptime */
+    {
+        int cardw3 = (cw - 52) / 3;
+        for (int ci = 0; ci < 3; ci++) {
+            int px = cx + 16 + ci * (cardw3 + 10);
+            draw_soft_shadow(px, y, cardw3, 54, 10);
+            fb_fill_rounded(px, y, cardw3, 54, 10, COL(255, 255, 255));
+            const char *lab = ci == 0 ? "CPU" : (ci == 1 ? "RAM" : "UPTIME");
+            draw_text_tracked(px + 12, y + 9, lab, COL(100, 116, 139), 1, 2);
+            if (ci == 0) {
+                char val[16];
+                char tmp[16];
+                val[0] = '\0';
+                fmt_u32(tmp, (unsigned)cpu_load);
+                kstrcat(val, tmp);
+                kstrcat(val, "%");
+                fb_draw_text(px + 12, y + 24, val, cpu_load > 75 ? COL(220, 38, 38) : COL(15, 23, 42), 2);
+            } else if (ci == 1) {
+                fb_draw_text(px + 12, y + 24, "37%", COL(15, 23, 42), 2);
+                fb_fill_rounded(px + 12, y + 44, cardw3 - 24, 7, 3, COL(226, 232, 240));
+                fb_fill_rounded_gradient(px + 12, y + 44, (cardw3 - 24) * 37 / 100, 7, 3,
+                                         lerp_color(g_accent, COL(255, 255, 255), 25),
+                                         lerp_color(g_accent, COL(0, 0, 0), 10));
+            } else {
+                char val[16];
+                char tmp[16];
+                val[0] = '\0';
+                fmt_u32(tmp, timer_uptime_s());
+                kstrcat(val, tmp);
+                kstrcat(val, "s");
+                fb_draw_text(px + 12, y + 24, val, COL(15, 23, 42), 2);
+            }
+        }
+        y += 54 + 16;
+    }
 
-    /* memory bar (fixed accounting for the 128 KiB kernel stack + BSS map) */
-    dtext(cx + 16, y, "Guest RAM in use: kernel + framebuffer", COL(71, 85, 105), 1, cx, cw);
-    y += 14;
-    fb_fill_rounded(cx + 16, y, cw - 32, 16, 8, COL(226, 232, 240));
-    fb_fill_rounded_gradient(cx + 16, y, (cw - 32) * 37 / 100, 16, 8,
-                             lerp_color(g_accent, COL(255, 255, 255), 25),
-                             lerp_color(g_accent, COL(0, 0, 0), 10));
-    y += 28;
-
-    /* uptime + clock */
+    /* clock line */
     sky_time_t t;
     rtc_now(&t);
     char line[96];
@@ -1138,13 +1185,7 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
     kstrcat(line, "Clock: ");
     { char tmp[8]; fmt_pad2(tmp, t.hour); kstrcat(line, tmp); kstrcat(line, ":"); fmt_pad2(tmp, t.minute); kstrcat(line, tmp); kstrcat(line, ":"); fmt_pad2(tmp, t.second); kstrcat(line, tmp); }
     dtext(cx + 16, y, line, COL(30, 41, 59), 1, cx, cw);
-    y += 16;
-    char up[32];
-    unsigned s = timer_uptime_s();
-    up[0] = '\0';
-    { char tmp[16]; fmt_u32(tmp, s); kstrcat(up, "Uptime "); kstrcat(up, tmp); kstrcat(up, " s"); }
-    dtext(cx + 16, y, up, COL(30, 41, 59), 1, cx, cw);
-    y += 26;
+    y += 24;
 
     draw_text_tracked(cx + 16, y, "PROCESSES (WINDOWS)", COL(71, 85, 105), 1, 2);
     y += 16;
@@ -1293,6 +1334,21 @@ static void about_draw(Window *w, int cx, int cy, int cw, int ch) {
             fb_fill_rect(midx - cardw / 2 + 18, y + 13, cardw - 36, 1, COL(241, 245, 249));
         y += 16;
     }
+    /* driver chips */
+    {
+        static const char *chips[] = { "VBE", "PS/2", "PCI", "ATA", "RTC", "PIT", "COM1" };
+        int total = 0;
+        for (unsigned ci = 0; ci < sizeof(chips) / sizeof(chips[0]); ci++)
+            total += fb_text_width(chips[ci], 1) + 16 + 8;
+        int chipx = midx - total / 2 + 4;
+        int chipy = cardy + cardh + 16;
+        for (unsigned ci = 0; ci < sizeof(chips) / sizeof(chips[0]); ci++) {
+            int cw2 = fb_text_width(chips[ci], 1) + 16;
+            fb_fill_rounded(chipx, chipy, cw2, 16, 8, COL(226, 232, 240));
+            fb_draw_text(chipx + 8, chipy + 4, chips[ci], COL(71, 85, 105), 1);
+            chipx += cw2 + 8;
+        }
+    }
     /* footer */
     draw_text_centered_tracked(midx, cy + ch - 24, "NATIVE KERNEL - NO WEB", COL(100, 116, 139), 1, 2);
 }
@@ -1332,12 +1388,27 @@ static void draw_wallpaper(void) {
     }
     fb_blend_circle_soft((int)(w * 0.72), (int)(h * 0.20), (int)(w * 0.15), th->accent, 72);
     fb_blend_circle_soft((int)(w * 0.14), (int)(h * 0.64), (int)(w * 0.19), th->glow, 56);
-    int moonx = (int)(w * 0.85), moony = (int)(h * 0.27), moonr = h / 24;
-    if (moonr > 4) {
-        fb_blend_circle_soft(moonx, moony, moonr * 3, COL(255, 255, 255), 24);
-        fb_fill_circle(moonx, moony, moonr, COL(241, 245, 249));
-        fb_fill_circle(moonx - moonr / 3, moony - moonr / 4, moonr / 4, COL(203, 213, 225));
-        fb_fill_circle(moonx + moonr / 4, moony + moonr / 3, moonr / 5, COL(203, 213, 225));
+    if (th->sun) {
+        /* setting sun low over the ridges (Sunset theme) */
+        int sunx = (int)(w * 0.84), suny = (int)(h * 0.70), sunr = h / 26;
+        if (sunr > 4) {
+            fb_blend_circle_soft(sunx, suny, sunr * 4, COL(251, 146, 60), 84);
+            fb_blend_circle_soft(sunx, suny, sunr * 2, COL(251, 191, 36), 70);
+            fb_fill_circle(sunx, suny, sunr, COL(253, 224, 171));
+            fb_fill_circle(sunx, suny - sunr / 4, sunr * 2 / 3, COL(254, 243, 199));
+        }
+    } else {
+        /* moon with halo and craters */
+        int moonx = (int)(w * 0.85), moony = (int)(h * 0.27), moonr = h / 24;
+        if (moonr > 4) {
+            fb_blend_circle_soft(moonx, moony, moonr * 3, COL(255, 255, 255), 24);
+            fb_fill_circle(moonx, moony, moonr, COL(241, 245, 249));
+            fb_fill_circle(moonx - moonr / 3, moony - moonr / 4, moonr / 4, COL(203, 213, 225));
+            fb_fill_circle(moonx + moonr / 4, moony + moonr / 3, moonr / 5, COL(203, 213, 225));
+        }
+    }
+    /* stars (seeded, steady) */
+    {
         uint32_t s = 0x1234567u;
         for (int sk = 0; sk < th->stars; sk++) {
             s = s * 1664525u + 1013904223u;
@@ -1372,6 +1443,26 @@ static void draw_wallpaper(void) {
             }
         }
     }
+    /* pine silhouettes standing on the front ridge line */
+    {
+        uint32_t pc = lerp_color(th->ridge, COL(0, 0, 0), 72);
+        int base = (int)(h * 0.93);
+        for (int px = 34; px < w - 24; px += 97) {
+            int jx = px + ((px * 13) % 41) - 20;
+            int p1 = ((jx >> 3) + 2 * 57) & 63;
+            int w1 = p1 < 32 ? p1 : 63 - p1;
+            int p2 = ((jx >> 2) + 2 * 29) & 31;
+            int w2 = p2 < 16 ? p2 : 31 - p2;
+            int off = (w1 * 36 / 31) - 18 + (w2 * 12 / 15) - 6;
+            int gy = base + off;
+            int th2 = 26 + ((jx * 7) % 15);   /* pine height 26..40 */
+            fb_fill_rect(jx - 1, gy - 5, 3, 6, pc);
+            for (int r2 = 0; r2 < th2; r2++) {
+                int half = (r2 + 1) * 11 / th2;
+                fb_fill_rect(jx - half, gy - 5 - th2 + r2, 2 * half + 1, 1, pc);
+            }
+        }
+    }
     draw_text_shadow(w - 150, h - TASKBAR_H - 26, "SKY OS", COL(226, 232, 240), 1);
 }
 
@@ -1381,6 +1472,16 @@ static void icon_rect(int i, int *x, int *y) {
 }
 
 static void clock_string(char *dst, int with_date);
+
+/* Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm). */
+static int days_from_civil(int y, int m, int d) {
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
 
 static void draw_desktop_widget(void) {
     char tb[16], db[16];
@@ -1397,6 +1498,13 @@ static void draw_desktop_widget(void) {
     draw_text_tracked(wx + 20, wy + 16, "SKY OS 1.0", COL(125, 211, 252), 1, 2);
     fb_draw_text(wx + 20, wy + 34, tb, COL(248, 250, 252), 3);
     fb_draw_text(wx + 20, wy + 66, date, COL(148, 163, 184), 1);
+    {
+        sky_time_t tt;
+        rtc_now(&tt);
+        int wd = ((days_from_civil(tt.year, tt.month, tt.day) % 7) + 7 + 4) % 7;
+        static const char *WD[7] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+        fb_draw_text(wx + 20 + fb_text_width(date, 1) + 12, wy + 66, WD[wd], g_accent, 1);
+    }
     uint32_t up = timer_uptime_s();
     char ub[8];
     fmt_u32(ub, up);
@@ -1413,6 +1521,7 @@ static void draw_desktop_icons(void) {
         int x, y;
         icon_rect(i, &x, &y);
         if (y + 80 > g_fh - TASKBAR_H) break;
+        if (i == hover_icon) fb_fill_rounded(x - 6, y - 6, 68, 68, 16, g_accent);
         draw_soft_shadow(x - 3, y - 3, 56, 56, 13);
         draw_app_icon_tile(x, y, 56, i);
         if (g_windows[i].used) {
@@ -1448,23 +1557,25 @@ static void draw_window(Window *w) {
     fb_fill_rect(x + 2, y + TITLE_H, ww - 4, 1, COL(203, 213, 225));
 
     struct { int off; uint32_t col; } btns[3] = {
-        { 80, COL(100, 116, 139) }, { 54, COL(100, 116, 139) }, { 28, COL(225, 29, 72) }
+        { 80, COL(245, 158, 11) }, { 54, COL(34, 197, 94) }, { 28, COL(244, 63, 94) }
     };
     for (int i = 0; i < 3; i++) {
         int bx = x + ww - btns[i].off;
         int by = y + 8;
-        fb_fill_rounded(bx, by, 18, 18, 6, btns[i].col);
-        fb_fill_rounded(bx + 2, by + 2, 14, 6, 3, COL(255, 255, 255));
-        if (i == 0) {
-            fb_fill_rect(bx + 4, by + 8, 10, 3, COL(255, 255, 255));
-        } else if (i == 1) {
-            fb_fill_rect(bx + 4, by + 4, 10, 2, COL(255, 255, 255));
-            fb_fill_rect(bx + 4, by + 12, 10, 2, COL(255, 255, 255));
-            fb_fill_rect(bx + 4, by + 4, 2, 10, COL(255, 255, 255));
-            fb_fill_rect(bx + 12, by + 4, 2, 10, COL(255, 255, 255));
-        } else {
-            draw_line(bx + 5, by + 5, bx + 13, by + 13, COL(255, 255, 255), 2);
-            draw_line(bx + 5, by + 13, bx + 13, by + 5, COL(255, 255, 255), 2);
+        int bcx = bx + 9, bcy = by + 9;
+        /* coloured traffic-light disc with a gloss highlight */
+        fb_fill_circle(bcx, bcy, 8, btns[i].col);
+        fb_blend_circle_soft(bcx - 3, bcy - 3, 5, COL(255, 255, 255), 80);
+        if (i == 0) {        /* minimize: dash */
+            fb_fill_rect(bcx - 4, bcy - 1, 9, 2, COL(255, 255, 255));
+        } else if (i == 1) { /* maximize: square outline */
+            fb_fill_rect(bcx - 4, bcy - 4, 9, 2, COL(255, 255, 255));
+            fb_fill_rect(bcx - 4, bcy + 3, 9, 2, COL(255, 255, 255));
+            fb_fill_rect(bcx - 4, bcy - 4, 2, 9, COL(255, 255, 255));
+            fb_fill_rect(bcx + 3, bcy - 4, 2, 9, COL(255, 255, 255));
+        } else {             /* close: X */
+            draw_line(bcx - 3, bcy - 3, bcx + 3, bcy + 3, COL(255, 255, 255), 2);
+            draw_line(bcx - 3, bcy + 3, bcx + 3, bcy - 3, COL(255, 255, 255), 2);
         }
     }
 
@@ -1544,7 +1655,7 @@ static void draw_taskbar(void) {
 }
 
 static void start_menu_rect(int *x, int *y, int *w, int *h) {
-    *w = 254;
+    *w = 288;
     *h = 340;
     *x = 12;
     *y = g_fh - TASKBAR_H - *h - 8;
@@ -1564,6 +1675,8 @@ static void draw_start_menu(void) {
     fb_fill_rect(x + 16, y + 50, w - 32, 1, COL(51, 65, 85));
     int iy = y + 56;
     for (int i = 0; i < APP_COUNT; i++) {
+        if (i == hover_menu_row)
+            fb_blend_rounded(x + 8, iy, w - 16, 34, 9, COL(30, 41, 59), 170);
         if (i == focused_type() && g_windows[i].used)
             fb_blend_rounded(x + 8, iy, w - 16, 34, 9, COL(30, 58, 95), 200);
         draw_app_icon_tile(x + 14, iy + 4, 26, i);
@@ -1573,7 +1686,12 @@ static void draw_start_menu(void) {
     }
     fb_fill_rect(x + 16, y + h - 28, w - 28, 1, COL(51, 65, 85));
     draw_sparkle(x + 24, y + h - 14, 5, g_accent);
-    dtext(x + 36, y + h - 20, "Sky OS 1.0 Aurora - native", COL(100, 116, 139), 1, x, w);
+    dtext(x + 36, y + h - 20, "Sky OS 1.0", COL(100, 116, 139), 1, x, w);
+    /* power pills: reboot + shut down */
+    fb_fill_rounded(x + w - 156, y + h - 24, 56, 18, 9, COL(30, 41, 59));
+    fb_draw_text(x + w - 156 + 4, y + h - 19, "Reboot", COL(226, 232, 240), 1);
+    fb_fill_rounded_gradient(x + w - 92, y + h - 24, 80, 18, 9, COL(251, 113, 133), COL(225, 29, 72));
+    fb_draw_text(x + w - 92 + 4, y + h - 19, "Shut down", COL(255, 255, 255), 1);
 }
 
 /* ── cursor overlay (save/restore) ── */
@@ -1612,14 +1730,20 @@ static void save_and_draw_cursor(int mx, int my) {
     for (int r = 0; r < CURSOR_H; r++)
         for (int c = 0; c < CURSOR_W; c++)
             cursor_saved[r][c] = fb_getpixel(mx + c, my + r);
-    /* drop shadow pass, then the arrow itself */
-    for (int pass = 0; pass < 2; pass++) {
-        uint32_t col = pass == 0 ? COL(15, 23, 42) : COL(255, 255, 255);
-        int off = pass == 0 ? 1 : 0;
-        for (int r = 0; r < CURSOR_H; r++)
-            for (int c = 0; c < CURSOR_W; c++)
-                if (CURSOR_MAP[r][c] == 'X') fb_putpixel(mx + c + off, my + r + off, col);
+    /* drop shadow outline (offset), accent fill, white outline on top */
+    for (int r = 0; r < CURSOR_H; r++)
+        for (int c = 0; c < CURSOR_W; c++)
+            if (CURSOR_MAP[r][c] == 'X') fb_putpixel(mx + c + 1, my + r + 1, COL(15, 23, 42));
+    for (int r = 0; r < CURSOR_H; r++) {
+        int first = -1, last = -1;
+        for (int c = 0; c < CURSOR_W; c++)
+            if (CURSOR_MAP[r][c] == 'X') { if (first < 0) first = c; last = c; }
+        if (first >= 0)
+            for (int c = first; c <= last; c++) fb_putpixel(mx + c, my + r, g_accent);
     }
+    for (int r = 0; r < CURSOR_H; r++)
+        for (int c = 0; c < CURSOR_W; c++)
+            if (CURSOR_MAP[r][c] == 'X') fb_putpixel(mx + c, my + r, COL(255, 255, 255));
     cursor_shown = 1;
 }
 
@@ -1674,6 +1798,18 @@ static void handle_mouse_press(int mx, int my) {
                     return;
                 }
                 iy += 36;
+            }
+            if (point_in(mx, my, x + w - 92, y + h - 24, 80, 18)) {
+                char cmd[16];
+                kstrcpy(cmd, "shutdown");
+                shell_execute(cmd); /* powers off via the QEMU port; may not return */
+                return;
+            }
+            if (point_in(mx, my, x + w - 156, y + h - 24, 56, 18)) {
+                char cmd[16];
+                kstrcpy(cmd, "reboot");
+                shell_execute(cmd); /* keyboard-controller reset pulse; may not return */
+                return;
             }
             return; /* clicked panel padding: ignore */
         }
@@ -1900,6 +2036,27 @@ void gui_run(void) {
         }
         if (mx != prev_x || my != prev_y) cpu_activity = 1;
         prev_x = mx; prev_y = my; prev_b = mb;
+        /* hover tracking: repaint only when the hovered target changes */
+        {
+            int nh_icon = -1, nh_row = -1;
+            if (g_start_open) {
+                int smx, smy, smw, smh;
+                start_menu_rect(&smx, &smy, &smw, &smh);
+                for (int i = 0; i < APP_COUNT; i++)
+                    if (point_in(mx, my, smx + 8, smy + 56 + i * 36, smw - 16, 34)) nh_row = i;
+            } else {
+                for (int i = 0; i < APP_COUNT; i++) {
+                    int hx, hy;
+                    icon_rect(i, &hx, &hy);
+                    if (point_in(mx, my, hx, hy, 76, 76)) { nh_icon = i; break; }
+                }
+            }
+            if (nh_icon != hover_icon || nh_row != hover_menu_row) {
+                hover_icon = nh_icon;
+                hover_menu_row = nh_row;
+                g_need_render = 1;
+            }
+        }
 
         /* keyboard */
         for (int guard = 0; guard < 16; guard++) {
