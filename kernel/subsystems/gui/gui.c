@@ -193,7 +193,7 @@ static int theme_idx = 0;
 static uint32_t g_accent = COL(56, 189, 248);
 static int g_shadows = 1;
 
-enum { APP_TERMINAL = 0, APP_FILES, APP_SKYAI, APP_PAINT, APP_CALC, APP_MINES, APP_NOTES, APP_CLOCK, APP_MONITOR, APP_SETTINGS, APP_ABOUT, APP_COUNT };
+enum { APP_TERMINAL = 0, APP_FILES, APP_SKYAI, APP_PAINT, APP_CALC, APP_MINES, APP_NOTES, APP_CLOCK, APP_STORE, APP_MONITOR, APP_SETTINGS, APP_ABOUT, APP_COUNT };
 
 typedef struct {
     const char *name;
@@ -212,6 +212,7 @@ static const AppMeta APPS[APP_COUNT] = {
     { "Minesweeper", "Classic mine hunt", "Ms", COL(190, 24, 24), 150, 100, 360, 476 },
     { "Notes", "Plain-text editor", "No", COL(234, 179, 8), 430, 80, 520, 480 },
     { "Clock", "Stopwatch + timer", "Cl", COL(79, 70, 229), 380, 120, 460, 430 },
+    { "Sky Store", "Get more apps", "St", COL(99, 102, 241), 300, 90, 600, 470 },
     { "Monitor",  "CPU + system status",  "Mo", COL(5, 150, 105), 370, 84, 540, 430 },
     { "Settings", "Wallpaper + accents",  "Se", COL(71, 85, 105), 310, 120, 580, 430 },
     { "About Sky", "System information",  "i",  COL(37, 99, 235), 340, 150, 470, 390 },
@@ -237,6 +238,7 @@ static int g_blink = 1;
 static void app_content_draw(Window *w, int cx, int cy, int cw, int ch);
 static void launch_app(int type);
 static void ui_beep(uint32_t freq, int ms);
+static void clipboard_copy(const char *s, int n);
 static int point_in(int mx, int my, int x, int y, int w, int h);
 
 static int focused_type(void) {
@@ -437,6 +439,14 @@ static void draw_app_icon_symbol(int type, int x, int y, int size) {
             fb_fill_rect(x + icon_u(17, size), y + icon_u(12, size), icon_u(10, size), icon_u(76, size), COL(220, 38, 38));
             break;
         }
+        case APP_STORE: {
+            /* shopping bag: white body, handle arc, dark dot */
+            int bw2 = icon_u(34, size), bh2 = icon_u(28, size);
+            fb_fill_rounded(cx - bw2 / 2, cy - bh2 / 2 + icon_u(6, size), bw2, bh2, icon_u(4, size), white);
+            draw_circle_outline(cx, cy - bh2 / 2 + icon_u(5, size), icon_u(11, size), white, th);
+            fb_fill_circle(cx, cy + icon_u(6, size), th + 1 < 2 ? 2 : th + 1, COL(15, 23, 42));
+            break;
+        }
         case APP_CLOCK: {
             draw_circle_outline(cx, cy, icon_u(28, size), white, th + 1);
             draw_line(cx, cy, cx, cy - icon_u(18, size), white, th + 1);
@@ -594,7 +604,7 @@ static void term_submit(void) {
             {"sky-terminal-app", APP_TERMINAL}, {"sky-files", APP_FILES},
             {"sky-ai-app", APP_SKYAI}, {"sky-paint", APP_PAINT},
             {"sky-calculator-app", APP_CALC}, {"sky-minesweeper", APP_MINES},
-            {"sky-notes", APP_NOTES}, {"sky-clock", APP_CLOCK}, {"sky-monitor", APP_MONITOR},
+            {"sky-notes", APP_NOTES}, {"sky-clock", APP_CLOCK}, {"sky-store", APP_STORE}, {"sky-monitor", APP_MONITOR},
             {"sky-settings", APP_SETTINGS}, {"sky-about", APP_ABOUT}
         };
         for (unsigned i = 0; i < sizeof(APP_CMDS) / sizeof(APP_CMDS[0]); i++) {
@@ -662,7 +672,7 @@ static void term_feed_char(int c, int from_serial) {
             "uptime", "date", "time", "pwd", "whoami", "uname", "beep",
             "sky-ai", "qemu", "reboot", "shutdown",
             "sky-terminal-app", "sky-files", "sky-ai-app", "sky-paint",
-            "sky-calculator-app", "sky-minesweeper", "sky-notes", "sky-clock",
+            "sky-calculator-app", "sky-minesweeper", "sky-notes", "sky-clock", "sky-store",
             "sky-monitor", "sky-settings", "sky-about"
         };
         int n = (int)(sizeof(CMDS) / sizeof(CMDS[0]));
@@ -722,6 +732,68 @@ static void term_init(void) {
     term_append("");
 }
 
+/* terminal scrollback selection */
+static int term_sel_al = -1, term_sel_ac = 0, term_sel_bl = -1, term_sel_bc = 0;
+static int term_dragging = 0;
+static int term_sel_active(void) {
+    return term_sel_al >= 0 && (term_sel_al != term_sel_bl || term_sel_ac != term_sel_bc);
+}
+static void term_sel_range(int *l0, int *c0, int *l1, int *c1) {
+    if (term_sel_al < term_sel_bl || (term_sel_al == term_sel_bl && term_sel_ac <= term_sel_bc)) {
+        *l0 = term_sel_al; *c0 = term_sel_ac; *l1 = term_sel_bl; *c1 = term_sel_bc;
+    } else {
+        *l0 = term_sel_bl; *c0 = term_sel_bc; *l1 = term_sel_al; *c1 = term_sel_ac;
+    }
+}
+static int term_line_len(int line) {
+    if (line < 0 || line >= term_count) return 0;
+    return (int)kstrlen(&term_lines[(size_t)line * TERM_LINE_W]);
+}
+static void term_pos_from_xy(int mx, int my, int *oline, int *ocol) {
+    Window *w = &g_windows[APP_TERMINAL];
+    int cx = w->x + 2, cy = w->y + TITLE_H, chh = w->h - TITLE_H - 2;
+    int maxlines = (chh - 14) / 11;
+    if (maxlines < 2) maxlines = 2;
+    int show = maxlines - 1;
+    int start = term_count - show;
+    if (start < 0) start = 0;
+    int line = start + (my - (cy + 10)) / 11;
+    if (line < 0) line = 0;
+    if (line > term_count - 1) line = term_count - 1;
+    if (line < 0) line = 0;
+    int col = (mx - (cx + 12)) / 8;
+    if (col < 0) col = 0;
+    int ll = term_line_len(line);
+    if (col > ll) col = ll;
+    *oline = line;
+    *ocol = col;
+}
+static void term_click(int mx, int my) {
+    int l, c;
+    term_pos_from_xy(mx, my, &l, &c);
+    term_sel_al = l; term_sel_ac = c; term_sel_bl = l; term_sel_bc = c;
+    term_dragging = 1;
+    g_need_render = 1;
+}
+static void term_copy_selection(void) {
+    static char buf[1024];
+    int l0, c0, l1, c1, n = 0;
+    term_sel_range(&l0, &c0, &l1, &c1);
+    for (int l = l0; l <= l1 && n < 1023; l++) {
+        const char *line = &term_lines[(size_t)l * TERM_LINE_W];
+        int ll = term_line_len(l);
+        int a = (l == l0) ? c0 : 0;
+        int b = (l == l1) ? c1 : ll;
+        if (b > ll) b = ll;
+        if (a < 0) a = 0;
+        if (a > b) a = b;
+        for (int i = a; i < b && n < 1023; i++) buf[n++] = line[i];
+        if (l < l1 && n < 1023) buf[n++] = '\n';
+    }
+    buf[n] = '\0';
+    clipboard_copy(buf, n);
+}
+
 static void term_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     for (int gy = 0; gy < ch; gy++)
@@ -737,6 +809,18 @@ static void term_draw(Window *w, int cx, int cy, int cw, int ch) {
     uint32_t fg = COL(226, 232, 240);
     uint32_t accent = COL(56, 189, 248);
     for (int i = start; i < term_count; i++) {
+        if (term_sel_active()) {
+            int l0, c0, l1, c1;
+            term_sel_range(&l0, &c0, &l1, &c1);
+            if (i >= l0 && i <= l1) {
+                int ll = term_line_len(i);
+                int a = (i == l0) ? c0 : 0;
+                int b = (i == l1) ? c1 : ll;
+                if (b > ll) b = ll;
+                if (a < 0) a = 0;
+                if (b > a) fb_fill_rect(x + a * 8, y - 1, (b - a) * 8, 11, COL(37, 99, 235));
+            }
+        }
         dtext(x, y, &term_lines[(size_t)i * TERM_LINE_W], fg, 1, cx, cw);
         y += lineh;
     }
@@ -776,6 +860,9 @@ static int files_name_active = 0, files_name_is_folder = 1, files_name_rename = 
 static char files_name_buf[24];
 static int files_name_len = 0;
 static int files_name_target = -1;
+static int files_trash_view = 0;
+static int files_trash_sel = -1;
+static int files_pill_x = 0, files_pill_y = 0, files_pill_w = 0;
 
 static const FEntry *files_entries(int *out_n);
 
@@ -786,7 +873,7 @@ static int files_build_view(void) {
     for (int i = 0; i < n && m < 40; i++) files_view[m++] = base[i];
     const char *key = files_depth ? files_dir : "";
     for (int i = 0; i < 24 && m < 40; i++) {
-        if (files_user[i].used && kstrcmp(files_user[i].dir, key) == 0) {
+        if (files_user[i].used == 1 && kstrcmp(files_user[i].dir, key) == 0) {
             files_view[m].name = files_user[i].name;
             files_view[m].folder = files_user[i].folder;
             m++;
@@ -801,7 +888,7 @@ static int files_user_at(int view_idx) {
     int k = view_idx - n;
     const char *key = files_depth ? files_dir : "";
     for (int i = 0; i < 24; i++) {
-        if (!files_user[i].used || kstrcmp(files_user[i].dir, key) != 0) continue;
+        if (files_user[i].used != 1 || kstrcmp(files_user[i].dir, key) != 0) continue;
         if (k == 0) return i;
         k--;
     }
@@ -870,6 +957,19 @@ static void files_input_key(int c) {
     }
     if (c >= 32 && c < 127) files_name_push((char)c);
 }
+static int files_trash_count(void) {
+    int n = 0;
+    for (int i = 0; i < 24; i++) if (files_user[i].used == 2) n++;
+    return n;
+}
+static int files_trash_slot_at(int view_idx) {
+    for (int i = 0; i < 24; i++) {
+        if (files_user[i].used != 2) continue;
+        if (view_idx == 0) return i;
+        view_idx--;
+    }
+    return -1;
+}
 
 static const FEntry *files_entries(int *out_n) {
     const FEntry *e = FILES_GENERIC;
@@ -904,14 +1004,16 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     {
         int bx1, bx2, bx3, bx4;
         files_btn_rects(cx, cw, &bx1, &bx2, &bx3, &bx4);
-        static const char *BLAB[4] = { "New Folder", "New File", "Rename", "Delete" };
+        static const char *BLAB_N[4] = { "New Folder", "New File", "Rename", "Delete" };
+        static const char *BLAB_T[4] = { "Restore", "Empty", "", "Delete" };
+        const char **BLAB = files_trash_view ? BLAB_T : BLAB_N;
         static const int BWS[4] = { 88, 76, 68, 66 };
         int bxs[4];
         bxs[0] = bx1; bxs[1] = bx2; bxs[2] = bx3; bxs[3] = bx4;
         int uidx = files_sel >= 0 ? files_user_at(files_sel) : -1;
         for (int i = 0; i < 4; i++) {
-            int enabled = (i < 2) || (uidx >= 0);
-            int active = files_name_active &&
+            int enabled = files_trash_view ? ((i == 1) || ((i == 0 || i == 3) && files_trash_sel >= 0)) : ((i < 2) || (uidx >= 0));
+            int active = !files_trash_view && files_name_active &&
                          ((i == 0 && !files_name_rename && files_name_is_folder) ||
                           (i == 1 && !files_name_rename && !files_name_is_folder) ||
                           (i == 2 && files_name_rename));
@@ -919,14 +1021,39 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
             uint32_t fg = active ? COL(255, 255, 255)
                                  : (enabled ? (i == 3 ? COL(185, 28, 28) : COL(51, 65, 85))
                                             : COL(148, 163, 184));
+            if (files_trash_view && i == 2) { fb_fill_rounded(bxs[i], cy + 6, BWS[i], 22, 7, COL(226, 232, 240)); continue; }
             fb_fill_rounded(bxs[i], cy + 6, BWS[i], 22, 7, bg);
             fb_draw_text(bxs[i] + (BWS[i] - fb_text_width(BLAB[i], 1)) / 2, cy + 12, BLAB[i], fg, 1);
         }
     }
 
-    int n = files_build_view();
-    const FEntry *entries = files_view;
-    int first = files_depth > 0 ? -1 : 0; /* -1 = ".." parent row */
+    int n;
+    const FEntry *entries;
+    if (files_trash_view) {
+        n = 0;
+        for (int i = 0; i < 24 && n < 40; i++) {
+            if (files_user[i].used == 2) {
+                files_view[n].name = files_user[i].name;
+                files_view[n].folder = files_user[i].folder;
+                n++;
+            }
+        }
+        entries = files_view;
+    } else {
+        n = files_build_view();
+        entries = files_view;
+    }
+    int eff_sel = files_sel;
+    if (files_trash_view) {
+        eff_sel = -1;
+        int vi = 0;
+        for (int i = 0; i < 24; i++) {
+            if (files_user[i].used != 2) continue;
+            if (i == files_trash_sel) { eff_sel = vi; break; }
+            vi++;
+        }
+    }
+    int first = (files_depth > 0 || files_trash_view) ? -1 : 0; /* -1 = ".." parent row */
     files_row_count = 0;
     int y = cy + 44;
     for (int idx = first; idx < n; idx++) {
@@ -937,7 +1064,7 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         /* row card: white on even rows, faint slate on odd */
         int card_y = y + 3;
         fb_fill_rounded(cx + 8, card_y, cw - 16, 24, 8,
-                        idx >= 0 && idx == files_sel ? COL(191, 219, 254) : ((files_row_count % 2) == 0 ? COL(255, 255, 255) : COL(241, 245, 249)));
+                        idx >= 0 && idx == eff_sel ? COL(191, 219, 254) : ((files_row_count % 2) == 0 ? COL(255, 255, 255) : COL(241, 245, 249)));
         fb_fill_rect(cx + 16, card_y + 23, cw - 32, 1, COL(226, 232, 240));
         if (folder) {
             /* folder glyph: amber tab + gradient body */
@@ -952,7 +1079,7 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
             fb_fill_rect(cx + 20, card_y + 11, 10, 2, COL(148, 163, 184));
             fb_fill_rect(cx + 20, card_y + 15, 7, 2, COL(148, 163, 184));
         }
-        dtext(cx + 46, card_y + 8, name, idx >= 0 && idx == files_sel ? COL(30, 64, 175) : COL(15, 23, 42), 1, cx, cw);
+        dtext(cx + 46, card_y + 8, name, idx >= 0 && idx == eff_sel ? COL(30, 64, 175) : COL(15, 23, 42), 1, cx, cw);
         /* kind pill, right-aligned */
         const char *kind = folder ? "Folder" : "File";
         int kw = fb_text_width(kind, 1);
@@ -983,16 +1110,39 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         } else {
             char stb[64];
             char nb2[12];
-            kstrcpy(stb, "Sky OS");
-            if (files_depth > 0) { kstrcat(stb, " / "); kstrcat(stb, files_dir); }
-            kstrcat(stb, "  -  ");
-            fmt_u32(nb2, (unsigned)n);
-            kstrcat(stb, nb2);
-            kstrcat(stb, n == 1 ? " item" : " items");
+            if (files_trash_view) {
+                kstrcpy(stb, "Trash  -  ");
+                fmt_u32(nb2, (unsigned)n);
+                kstrcat(stb, nb2);
+                kstrcat(stb, n == 1 ? " item" : " items");
+            } else {
+                kstrcpy(stb, "Sky OS");
+                if (files_depth > 0) { kstrcat(stb, " / "); kstrcat(stb, files_dir); }
+                kstrcat(stb, "  -  ");
+                fmt_u32(nb2, (unsigned)n);
+                kstrcat(stb, nb2);
+                kstrcat(stb, n == 1 ? " item" : " items");
+            }
             dtext(cx + 14, sy2 + 6, stb, COL(100, 116, 139), 1, cx, cw);
-            if (files_sel >= 0 && files_user_at(files_sel) >= 0)
-                dtext(cx + cw - 14 - fb_text_width("your file", 1), sy2 + 6,
-                      "your file", COL(100, 116, 139), 1, cx, cw);
+            {
+                char plb[24];
+                if (files_trash_view) kstrcpy(plb, "< Files");
+                else {
+                    kstrcpy(plb, "Trash (");
+                    fmt_u32(nb2, (unsigned)files_trash_count());
+                    kstrcat(plb, nb2);
+                    kstrcat(plb, ")");
+                }
+                int pw2 = fb_text_width(plb, 1) + 18;
+                files_pill_x = cx + cw - 12 - pw2;
+                files_pill_y = sy2 + 3;
+                files_pill_w = pw2;
+                fb_fill_rounded(files_pill_x, files_pill_y, pw2, 16, 8, COL(203, 213, 225));
+                fb_draw_text(files_pill_x + 9, sy2 + 7, plb, COL(30, 41, 59), 1);
+                if (!files_trash_view && files_sel >= 0 && files_user_at(files_sel) >= 0)
+                    dtext(files_pill_x - 10 - fb_text_width("your file", 1), sy2 + 6,
+                          "your file", COL(100, 116, 139), 1, cx, cw);
+            }
         }
     }
 }
@@ -1000,18 +1150,34 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
 static void files_click(int mx, int my) {
     Window *w = &g_windows[APP_FILES];
     int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
+    if (point_in(mx, my, files_pill_x, files_pill_y, files_pill_w, 16)) {
+        files_trash_view = !files_trash_view;
+        files_trash_sel = -1;
+        files_name_active = 0;
+        g_need_render = 1;
+        return;
+    }
     int bx1, bx2, bx3, bx4;
     files_btn_rects(cx, cw, &bx1, &bx2, &bx3, &bx4);
     int by = cy + 6, bh = 22;
     if (point_in(mx, my, bx1, by, 88, bh) || point_in(mx, my, bx2, by, 76, bh) ||
         point_in(mx, my, bx3, by, 68, bh) || point_in(mx, my, bx4, by, 66, bh)) {
         if (files_name_active) { files_name_active = 0; g_need_render = 1; return; }
-        if (point_in(mx, my, bx1, by, 88, bh)) files_begin_input(1, 0);
+        if (files_trash_view) {
+            if (point_in(mx, my, bx1, by, 88, bh)) {
+                if (files_trash_sel >= 0) { files_user[files_trash_sel].used = 1; files_trash_sel = -1; }
+            } else if (point_in(mx, my, bx2, by, 76, bh)) {
+                for (int i = 0; i < 24; i++) if (files_user[i].used == 2) files_user[i].used = 0;
+                files_trash_sel = -1;
+            } else if (point_in(mx, my, bx4, by, 66, bh)) {
+                if (files_trash_sel >= 0) { files_user[files_trash_sel].used = 0; files_trash_sel = -1; }
+            }
+        } else if (point_in(mx, my, bx1, by, 88, bh)) files_begin_input(1, 0);
         else if (point_in(mx, my, bx2, by, 76, bh)) files_begin_input(0, 0);
         else if (point_in(mx, my, bx3, by, 68, bh)) files_begin_input(0, 1);
         else {
             int u = files_sel >= 0 ? files_user_at(files_sel) : -1;
-            if (u >= 0) { files_user[u].used = 0; files_sel = -1; }
+            if (u >= 0) { files_user[u].used = 2; files_sel = -1; }
         }
         g_need_render = 1;
         return;
@@ -1030,12 +1196,24 @@ static void files_click(int mx, int my) {
         if (my >= files_row_y[i] && my < files_row_y[i] + files_row_h[i]) {
             int idx = files_row_idx[i];
             if (idx < 0) {
-                files_depth = 0;
-                files_dir[0] = '\0';
-                files_sel = -1;
+                if (files_trash_view) { files_trash_view = 0; files_trash_sel = -1; }
+                else {
+                    files_depth = 0;
+                    files_dir[0] = '\0';
+                    files_sel = -1;
+                }
+            } else if (files_trash_view) {
+                int slot = files_trash_slot_at(idx);
+                files_trash_sel = (files_trash_sel == slot) ? -1 : slot;
             } else {
                 int n = files_build_view();
                 if (idx < n && files_view[idx].folder && files_sel == idx) {
+                    if (kstrcmp(files_view[idx].name, "sky-store") == 0) {
+                        files_sel = -1;
+                        launch_app(APP_STORE);
+                        g_need_render = 1;
+                        return;
+                    }
                     kstrcpy(files_dir, files_view[idx].name);
                     files_depth = 1;
                     files_sel = -1;
@@ -1138,6 +1316,7 @@ static void ai_submit(void) {
     else if (contains_ci(text, "open minesweeper") || contains_ci(text, "play minesweeper")) { launch_app(APP_MINES); ai_reply("Opening Minesweeper. Left-click to reveal, right-click to flag!"); }
     else if (contains_ci(text, "open notes")) { launch_app(APP_NOTES); ai_reply("Opening Notes. Start typing!"); }
     else if (contains_ci(text, "open clock") || contains_ci(text, "stopwatch")) { launch_app(APP_CLOCK); ai_reply("Opening Clock. Space starts and stops the stopwatch."); }
+    else if (contains_ci(text, "open store")) { launch_app(APP_STORE); ai_reply("Opening Sky Store. Tap GET to install apps (demo downloads)."); }
     else if (contains_ci(text, "open about")) { launch_app(APP_ABOUT); ai_reply("Opening About Sky OS."); }
     else if (contains_ci(text, "open sky ai")) { ai_reply("I'm right here. Ask me anything - try \"help\"."); }
     else if (contains_ci(text, "wallpaper") || contains_ci(text, "theme")) {
@@ -2374,6 +2553,10 @@ static int notes_scroll = 0;
 static int notes_cols_cache = 48;
 static int notes_anchor = -1;
 static int notes_dragging = 0;
+static int notes_find_active = 0;
+static char notes_find_buf[32];
+static int notes_find_len = 0;
+static int notes_find_status = 0; /* 0 idle, 1 found, 2 not found */
 
 static void notes_locate(int pos, int cols, int *line, int *col) {
     int l = 0, c = 0;
@@ -2461,6 +2644,56 @@ static void notes_clipboard_key(int c) {
     }
 }
 
+static void notes_find_open(void) {
+    int slo, shi;
+    notes_find_buf[0] = '\0';
+    notes_find_len = 0;
+    notes_find_status = 0;
+    if (notes_sel_range(&slo, &shi)) {
+        int n = shi - slo;
+        if (n > 31) n = 31;
+        for (int i = 0; i < n; i++) notes_find_buf[i] = notes_buf[slo + i];
+        notes_find_buf[n] = '\0';
+        notes_find_len = n;
+    }
+    notes_find_active = 1;
+}
+static void notes_find_next(void) {
+    int q = notes_find_len;
+    if (q <= 0) return;
+    int slo, shi;
+    int from = notes_sel_range(&slo, &shi) ? shi : notes_pos;
+    for (int pass = 0; pass < 2; pass++) {
+        int lo = pass == 0 ? from : 0;
+        int hi = pass == 0 ? notes_len - q : from - q;
+        if (hi < lo) continue;
+        for (int i = lo; i <= hi; i++) {
+            int j = 0;
+            while (j < q && notes_buf[i + j] == notes_find_buf[j]) j++;
+            if (j == q) {
+                notes_anchor = i;
+                notes_pos = i + q;
+                notes_find_status = 1;
+                return;
+            }
+        }
+    }
+    notes_find_status = 2;
+}
+static void notes_find_key(int c) {
+    if (c == '\n') { notes_find_next(); return; }
+    if (c == '\b') {
+        if (notes_find_len > 0) notes_find_buf[--notes_find_len] = '\0';
+        notes_find_status = 0;
+        return;
+    }
+    if (c >= 32 && c < 127 && notes_find_len < 31) {
+        notes_find_buf[notes_find_len++] = (char)c;
+        notes_find_buf[notes_find_len] = '\0';
+        notes_find_status = 0;
+    }
+}
+
 static void notes_key(int c) {
     if (c == KEY_LEFT || c == KEY_RIGHT || c == KEY_UP || c == KEY_DOWN) notes_anchor = -1;
     if (c == KEY_LEFT) { if (notes_pos > 0) notes_pos--; return; }
@@ -2534,6 +2767,16 @@ static void notes_draw(Window *w, int cx, int cy, int cw, int ch) {
         int cxp = cx + 16 + cur_col * 8;
         int cyp = cy + 14 + (cur_line - notes_scroll) * 18;
         fb_fill_rect(cxp, cyp + 15, 8, 2, COL(56, 189, 248));
+    }
+    if (notes_find_active) {
+        int fy = cy + ch - 54;
+        fb_fill_rounded(cx + 6, fy, cw - 12, 22, 8, COL(30, 41, 59));
+        fb_draw_text(cx + 14, fy + 5, "Find:", COL(147, 197, 253), 1);
+        int fx = cx + 14 + fb_text_width("Find:", 1) + 8;
+        fb_draw_text(fx, fy + 5, notes_find_buf, COL(226, 232, 240), 1);
+        fb_fill_rect(fx + fb_text_width(notes_find_buf, 1) + 2, fy + 4, 8, 12, COL(56, 189, 248));
+        const char *fst = notes_find_status == 1 ? "found (Enter = next)" : (notes_find_status == 2 ? "not found" : "Enter finds, Esc closes");
+        fb_draw_text(cx + cw - 14 - fb_text_width(fst, 1), fy + 5, fst, COL(100, 116, 139), 1);
     }
     int sy = cy + ch - 26;
     fb_fill_rounded(cx + 6, sy, cw - 12, 20, 8, COL(30, 41, 59));
@@ -2755,6 +2998,89 @@ static void clock_click(int mx, int my) {
     }
 }
 
+/* ── Sky Store ── */
+typedef struct { const char *name; const char *desc; const char *size; const char *mono; uint32_t color; } StoreItem;
+static const StoreItem STORE_ITEMS[8] = {
+    { "Sky Pets", "A tiny desktop pet", "1.2 MB", "Pe", COL(236, 72, 153) },
+    { "Sky Racer", "Pocket highway racing", "4.8 MB", "Ra", COL(220, 38, 38) },
+    { "Pixel Quest", "Bite-size retro RPG", "6.1 MB", "PQ", COL(124, 58, 237) },
+    { "Rainy Days", "Weather, beautifully", "0.8 MB", "Rd", COL(2, 132, 199) },
+    { "Sky Chess", "Chess vs the CPU", "2.4 MB", "Ch", COL(101, 67, 33) },
+    { "Wave Rider", "Lo-fi focus player", "3.3 MB", "Wr", COL(13, 148, 136) },
+    { "Todo Sky", "Syncing task lists", "0.5 MB", "To", COL(234, 179, 8) },
+    { "Sky Paint+", "Layers + pro brushes", "5.0 MB", "P+", COL(219, 39, 119) },
+};
+static uint8_t store_owned[8];
+static int store_btn_x[8], store_btn_y[8];
+static char store_status[64] = "8 demo apps - tap GET to install";
+
+static void store_draw(Window *w, int cx, int cy, int cw, int ch) {
+    (void)w;
+    fb_fill_rounded(cx, cy, cw, ch, 10, COL(248, 250, 252));
+    fb_fill_rounded_gradient(cx, cy, cw, 46, 10, COL(99, 102, 241), COL(59, 70, 193));
+    fb_fill_rect(cx, cy + 36, cw, 10, COL(79, 90, 224));
+    fb_draw_text(cx + 16, cy + 10, "Sky Store", COL(255, 255, 255), 2);
+    {
+        char hb[48];
+        char nb[12];
+        int owned = 0;
+        for (int i = 0; i < 8; i++) if (store_owned[i]) owned++;
+        kstrcpy(hb, "Featured apps - ");
+        fmt_u32(nb, (unsigned)owned);
+        kstrcat(hb, nb);
+        kstrcat(hb, " of 8 installed");
+        fb_draw_text(cx + cw - 16 - fb_text_width(hb, 1), cy + 18, hb, COL(199, 210, 254), 1);
+    }
+    int card_w = (cw - 36) / 2;
+    int card_h = 74;
+    for (int i = 0; i < 8; i++) {
+        int col = i % 2, row = i / 2;
+        int bx = cx + 12 + col * (card_w + 12);
+        int by = cy + 60 + row * (card_h + 12);
+        if (by + card_h > cy + ch - 34) break;
+        const StoreItem *it = &STORE_ITEMS[i];
+        fb_fill_rounded(bx, by, card_w, card_h, 12, COL(255, 255, 255));
+        fb_fill_rounded(bx + 12, by + 14, 44, 44, 12, it->color);
+        fb_draw_text(bx + 12 + (44 - fb_text_width(it->mono, 2)) / 2, by + 28, it->mono, COL(255, 255, 255), 2);
+        fb_draw_text(bx + 68, by + 12, it->name, COL(15, 23, 42), 1);
+        dtext(bx + 68, by + 30, it->desc, COL(100, 116, 139), 1, bx + 68, card_w - 76);
+        fb_draw_text(bx + 68, by + 58, it->size, COL(148, 163, 184), 1);
+        int isown = store_owned[i];
+        const char *blab = isown ? "Installed" : "GET";
+        int bw = isown ? 84 : 56;
+        int btnx = bx + card_w - 12 - bw;
+        int btny = by + card_h - 34;
+        fb_fill_rounded(btnx, btny, bw, 24, 12, isown ? COL(187, 247, 208) : COL(99, 102, 241));
+        fb_draw_text(btnx + (bw - fb_text_width(blab, 1)) / 2, btny + 7, blab, isown ? COL(22, 101, 52) : COL(255, 255, 255), 1);
+        store_btn_x[i] = btnx;
+        store_btn_y[i] = btny;
+    }
+    {
+        int sy3 = cy + ch - 28;
+        fb_fill_rounded(cx + 6, sy3, cw - 12, 22, 8, COL(241, 245, 249));
+        fb_draw_text(cx + 14, sy3 + 6, store_status, COL(100, 116, 139), 1);
+    }
+}
+static void store_click(int mx, int my) {
+    for (int i = 0; i < 8; i++) {
+        int bw = store_owned[i] ? 84 : 56;
+        if (point_in(mx, my, store_btn_x[i], store_btn_y[i], bw, 24)) {
+            if (!store_owned[i]) {
+                store_owned[i] = 1;
+                ui_beep(990, 60);
+                kstrcpy(store_status, "Installed ");
+                kstrcat(store_status, STORE_ITEMS[i].name);
+                kstrcat(store_status, " (demo download)");
+            } else {
+                kstrcpy(store_status, STORE_ITEMS[i].name);
+                kstrcat(store_status, " is already installed");
+            }
+            g_need_render = 1;
+            return;
+        }
+    }
+}
+
 static void app_content_draw(Window *w, int cx, int cy, int cw, int ch) {
     switch (w->type) {
         case APP_TERMINAL: term_draw(w, cx, cy, cw, ch); break;
@@ -2767,6 +3093,7 @@ static void app_content_draw(Window *w, int cx, int cy, int cw, int ch) {
         case APP_MINES: mines_draw(w, cx, cy, cw, ch); break;
         case APP_NOTES: notes_draw(w, cx, cy, cw, ch); break;
         case APP_CLOCK: clock_draw(w, cx, cy, cw, ch); break;
+        case APP_STORE: store_draw(w, cx, cy, cw, ch); break;
         default: about_draw(w, cx, cy, cw, ch); break;
     }
 }
@@ -2779,7 +3106,9 @@ static void app_content_click(int type, int mx, int my) {
         case APP_CALC: calc_click(mx, my); break;
         case APP_MINES: mines_click(mx, my); break;
         case APP_NOTES: notes_click(mx, my); break;
+        case APP_TERMINAL: term_click(mx, my); break;
         case APP_CLOCK: clock_click(mx, my); break;
+        case APP_STORE: store_click(mx, my); break;
         default: break;
     }
 }
@@ -3422,6 +3751,7 @@ static void win_min_size(int t, int *mw, int *mh) {
         case APP_CALC:    *mw = 300; *mh = 430; break;
         case APP_MINES:   *mw = 300; *mh = 400; break;
         case APP_CLOCK:   *mw = 380; *mh = 380; break;
+        case APP_STORE:   *mw = 500; *mh = 380; break;
         case APP_TERMINAL:*mw = 320; *mh = 220; break;
         case APP_FILES:   *mw = 470; *mh = 300; break;
         default: break;
@@ -3629,13 +3959,17 @@ static void dispatch_key(int c) {
         if (ctx_open) { ctx_open = 0; g_need_render = 1; }
         if (wm_open) { wm_open = 0; g_need_render = 1; }
         if (files_name_active) { files_name_active = 0; g_need_render = 1; }
+        if (notes_find_active) { notes_find_active = 0; g_need_render = 1; }
         return;
     }
     if ((c == KEY_CTRL_C || c == KEY_CTRL_V || c == KEY_CTRL_X) && !g_start_open) {
         int ft2 = focused_type();
         if (ft2 == APP_NOTES) { notes_clipboard_key(c); g_need_render = 1; }
         else if (ft2 == APP_TERMINAL) {
-            if (c == KEY_CTRL_C) clipboard_copy(term_input, term_input_len);
+            if (c == KEY_CTRL_C) {
+                if (term_sel_active()) term_copy_selection();
+                else clipboard_copy(term_input, term_input_len);
+            }
             else if (c == KEY_CTRL_X) {
                 clipboard_copy(term_input, term_input_len);
                 term_input_len = 0;
@@ -3669,6 +4003,11 @@ static void dispatch_key(int c) {
             }
             g_need_render = 1;
         }
+        return;
+    }
+    if (c == KEY_CTRL_F && !g_start_open && focused_type() == APP_NOTES) {
+        notes_find_open();
+        g_need_render = 1;
         return;
     }
     if ((c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT) && !g_start_open) {
@@ -3712,7 +4051,7 @@ static void dispatch_key(int c) {
     if (t == APP_TERMINAL) term_feed_char(c, 0);
     else if (t == APP_SKYAI) ai_feed_char(c);
     else if (t == APP_CALC) { calc_key((char)c); g_need_render = 1; }
-    else if (t == APP_NOTES) { notes_key(c); g_need_render = 1; }
+    else if (t == APP_NOTES) { if (notes_find_active) notes_find_key(c); else notes_key(c); g_need_render = 1; }
     else if (t == APP_CLOCK) { clock_key(c); g_need_render = 1; }
     else if (t == APP_FILES && files_name_active) { files_input_key(c); g_need_render = 1; }
     /* other apps: keyboard reserved (paint/monitor/settings/about) */
@@ -3963,6 +4302,14 @@ void gui_run(void) {
             } else if (notes_dragging && g_windows[APP_NOTES].used && focused_type() == APP_NOTES) {
                 int np = notes_pos_from_xy(mx, my);
                 if (np != notes_pos) { notes_pos = np; g_need_render = 1; }
+            } else if (term_dragging && g_windows[APP_TERMINAL].used && focused_type() == APP_TERMINAL) {
+                int tl, tc;
+                term_pos_from_xy(mx, my, &tl, &tc);
+                if (tl != term_sel_bl || tc != term_sel_bc) {
+                    term_sel_bl = tl;
+                    term_sel_bc = tc;
+                    g_need_render = 1;
+                }
             }
             cpu_activity = 1;
         } else {
@@ -3983,6 +4330,7 @@ void gui_run(void) {
             resize_type = -1;
             paint_drawing = 0;
             notes_dragging = 0;
+            term_dragging = 0;
             paint_last_valid = 0;
         }
         if (mx != prev_x || my != prev_y) cpu_activity = 1;
