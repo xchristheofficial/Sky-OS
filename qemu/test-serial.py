@@ -401,7 +401,7 @@ def main():
             exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln
                    or "v=0d" in ln][:24]
             annotate("QemuExceptionsB64", "\n".join(exc).encode())
-        annotate("QemuTermProbeB64", term_probe)
+        annotate("QemuTermProbeB64", term_probe[-2500:])
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
