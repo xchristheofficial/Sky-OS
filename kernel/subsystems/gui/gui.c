@@ -644,6 +644,33 @@ static void term_submit(void) {
         g_need_render = 1;
         return;
     }
+    if (first_word_is(cmd, "close")) {
+        const char *rest = cmd + 5;
+        while (*rest == ' ') rest++;
+        int handled = 0;
+        if (*rest) {
+            for (int i = 0; i < APP_COUNT && !handled; i++) {
+                if (contains_ci(APPS[i].name, rest)) {
+                    char m[80];
+                    if (g_windows[i].used) {
+                        close_app(i);
+                        kstrcpy(m, "Closed ");
+                        kstrcat(m, APPS[i].name);
+                        kstrcat(m, ".");
+                    } else {
+                        kstrcpy(m, APPS[i].name);
+                        kstrcat(m, " is not open.");
+                    }
+                    term_append(m);
+                    handled = 1;
+                }
+            }
+        }
+        if (!handled) term_append("No such app. Try: apps");
+        kprint(PROMPT);
+        g_need_render = 1;
+        return;
+    }
     if (first_word_is(cmd, "open")) {
         const char *rest = cmd + 4;
         while (*rest == ' ') rest++;
@@ -1383,7 +1410,7 @@ static void ai_submit(void) {
     else if (contains_ci(text, "open minesweeper") || contains_ci(text, "play minesweeper")) { launch_app(APP_MINES); ai_reply("Opening Minesweeper. Left-click to reveal, right-click to flag!"); }
     else if (contains_ci(text, "open notes")) { launch_app(APP_NOTES); ai_reply("Opening Notes. Start typing!"); }
     else if (contains_ci(text, "open clock") || contains_ci(text, "stopwatch")) { launch_app(APP_CLOCK); ai_reply("Opening Clock. Space starts and stops the stopwatch."); }
-    else if (contains_ci(text, "open store")) { launch_app(APP_STORE); ai_reply("Opening Sky Store. Tap GET to install apps (demo downloads)."); }
+    else if (contains_ci(text, "open store")) { launch_app(APP_STORE); ai_reply("Opening Sky Store. Tap GET to install, then OPEN to launch."); }
     else if (contains_ci(text, "open about")) { launch_app(APP_ABOUT); ai_reply("Opening About Sky OS."); }
     else if (contains_ci(text, "open sky ai")) { ai_reply("I'm right here. Ask me anything - try \"help\"."); }
     else if (contains_ci(text, "wallpaper") || contains_ci(text, "theme")) {
@@ -1459,6 +1486,35 @@ static void ai_submit(void) {
         };
         static int joke_n = 0;
         ai_reply(JOKES[joke_n++ % 3]);
+    }
+    else if (contains_ci(text, "close")) {
+        const char *rest = 0;
+        for (int i = 0; text[i]; i++) {
+            char a = text[i], b = text[i + 1], c = text[i + 2], d = text[i + 3], e = text[i + 4];
+            if ((a == 'c' || a == 'C') && (b == 'l' || b == 'L') && (c == 'o' || c == 'O') &&
+                (d == 's' || d == 'S') && (e == 'e' || e == 'E')) { rest = text + i + 5; break; }
+        }
+        int done = 0;
+        if (rest) {
+            while (*rest == ' ') rest++;
+            for (int i = 0; i < APP_COUNT && !done; i++) {
+                if (*rest && contains_ci(APPS[i].name, rest)) {
+                    char msg[64];
+                    if (g_windows[i].used) {
+                        close_app(i);
+                        kstrcpy(msg, "Closed ");
+                        kstrcat(msg, APPS[i].name);
+                        kstrcat(msg, ".");
+                    } else {
+                        kstrcpy(msg, APPS[i].name);
+                        kstrcat(msg, " isn't open right now.");
+                    }
+                    ai_reply(msg);
+                    done = 1;
+                }
+            }
+        }
+        if (!done) ai_reply("I don't have an app by that name. Try 'close paint'.");
     }
     else if (contains_ci(text, "open")) {
         const char *rest = 0;
@@ -1594,7 +1650,28 @@ static int paint_shape_x0 = 0, paint_shape_y0 = 0, paint_shape_x1 = 0, paint_sha
 static int paint_selected = 0;
 static int paint_drawing = 0;
 static int paint_last_valid = 0;
-static int paint_last_x = 0, paint_last_y = 0;
+static int paint_last_x = 0;
+static int paint_last_y = 0;
+/* single-level undo: journal of (offset | old_value << 24) per changed pixel */
+#define PAINT_JOURNAL_MAX 8192
+static uint32_t paint_journal[PAINT_JOURNAL_MAX];
+static int paint_journal_n = 0;
+static int paint_journal_ok = 0;   /* last stroke fully journalled */
+static int paint_journal_over = 0;
+static void paint_journal_begin(void) { paint_journal_n = 0; paint_journal_over = 0; }
+static void paint_journal_end(void) { paint_journal_ok = paint_journal_n > 0 && !paint_journal_over; }
+static void paint_journal_invalidate(void) { paint_journal_n = 0; paint_journal_ok = 0; paint_journal_over = 0; }
+static void paint_undo(void) {
+    if (!paint_journal_ok || paint_journal_n == 0) { ui_beep(180, 80); return; }
+    for (int i = paint_journal_n - 1; i >= 0; i--) {
+        uint32_t j = paint_journal[i];
+        paint_canvas[j & 0xFFFFFFu] = (uint8_t)(j >> 24);
+    }
+    paint_journal_n = 0;
+    paint_journal_ok = 0;
+    ui_beep(660, 60);
+    g_need_render = 1;
+}
 
 static const uint32_t PAINT_COLORS[10] = {
     COL(15, 23, 42), COL(220, 38, 38), COL(234, 88, 12), COL(217, 119, 6), COL(22, 163, 74),
@@ -1643,7 +1720,15 @@ static void paint_stamp_canvas(int px, int py) {
             if (dx * dx + dy * dy > r * r) continue;
             int x = px + dx, y = py + dy;
             if (x < 0 || y < 0 || x >= PAINT_W || y >= PAINT_H) continue;
-            paint_canvas[y * PAINT_W + x] = idx;
+            {
+                uint32_t off = (uint32_t)(y * PAINT_W + x);
+                uint8_t oldv = paint_canvas[off];
+                if (oldv != idx) {
+                    if (paint_journal_n < PAINT_JOURNAL_MAX) paint_journal[paint_journal_n++] = off | ((uint32_t)oldv << 24);
+                    else paint_journal_over = 1;
+                    paint_canvas[off] = idx;
+                }
+            }
         }
 }
 
@@ -1801,6 +1886,13 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
     }
     /* clear button: gradient rose pill */
     int cbx = cx + cw - 92, cby = cy + 10;
+    /* undo button: white pill left of Clear (dimmed until a stroke is journalled) */
+    {
+        int ubx = cbx - 88;
+        fb_fill_rounded_gradient(ubx, cby, 80, 28, 10, COL(255, 255, 255), COL(226, 232, 240));
+        fb_fill_rounded(ubx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
+        dtext(ubx + 22, cby + 10, "Undo", paint_journal_ok ? COL(15, 23, 42) : COL(148, 163, 184), 1, cx, cw);
+    }
     fb_fill_rounded_gradient(cbx, cby, 80, 28, 10, COL(251, 113, 133), COL(225, 29, 72));
     fb_fill_rounded(cbx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
     dtext(cbx + 22, cby + 10, "Clear", COL(255, 255, 255), 1, cx, cw);
@@ -1903,6 +1995,7 @@ static void paint_click(int mx, int my) {
     paint_canvas_origin(w, &ox, &oy);
     if (mx >= ox - 3 && mx < ox + PAINT_W + 3 && my >= oy - 3 && my < oy + PAINT_H + 3) {
         if (paint_tool == 1) {
+            paint_journal_invalidate();
             paint_fill(mx - ox, my - oy);
             g_need_render = 1;
             return;
@@ -1913,19 +2006,30 @@ static void paint_click(int mx, int my) {
             paint_shape_y0 = paint_shape_y1 = (my - oy < 0) ? 0 : (my - oy >= PAINT_H ? PAINT_H - 1 : my - oy);
             paint_drawing = 1;
             paint_last_valid = 0;
+            paint_journal_begin();
             g_need_render = 1;
             return;
         }
         paint_drawing = 1;
         paint_last_valid = 0;
+        paint_journal_begin();
         paint_stroke_to(mx, my);
         return;
+    }
+    /* undo button (left of Clear) */
+    {
+        int ubx = w->x + 2 + (w->w - 4) - 180, uby = w->y + TITLE_H + 10;
+        if (mx >= ubx && mx < ubx + 80 && my >= uby && my < uby + 28) {
+            paint_undo();
+            return;
+        }
     }
     /* clear button */
     int cbx = w->x + 2 + (w->w - 4) - 92, cby = w->y + TITLE_H + 10;
     if (mx >= cbx && mx < cbx + 80 && my >= cby && my < cby + 28) {
         paint_ready = 0;
         paint_ensure();
+        paint_journal_invalidate();
         g_need_render = 1;
     }
 }
@@ -2233,6 +2337,7 @@ static int calc_typing = 1;
 static int calc_evaluated = 0;
 static int calc_error = 0;
 static int calc_sci = 0;   /* 0 = standard keypad, 1 = scientific */
+static int calc_deg = 1;   /* 1 = trig in degrees, 0 = radians */
 
 static void calc_reset(void) {
     calc_entry[0] = '0'; calc_entry[1] = '\0';
@@ -2427,6 +2532,14 @@ static double calc_deg_reduce(double deg) {   /* degrees -> radians in [-pi, pi]
     if (rem < -180.0) rem += 360.0;
     return rem * 3.14159265358979 / 180.0;
 }
+static double calc_rad_reduce(double rad) {   /* radians -> [-pi, pi] */
+    double twopi = 6.28318530717959;
+    double q = (double)(long long)(rad / twopi);
+    double rem = rad - q * twopi;
+    if (rem > 3.14159265358979) rem -= twopi;
+    if (rem < -3.14159265358979) rem += twopi;
+    return rem;
+}
 
 static void calc_unary(char kind) {
     if (calc_error) return;
@@ -2439,9 +2552,9 @@ static void calc_unary(char kind) {
         case 'q': nm = "sqrt"; if (v < 0) { calc_fail(); return; } r = calc_sqrt(v); break;
         case 'w': nm = "sqr"; r = v * v; break;
         case 'i': nm = "inv"; if (v == 0.0) { calc_fail(); return; } r = 1.0 / v; break;
-        case 'S': nm = "sin"; r = calc_sin_rad(calc_deg_reduce(v)); break;
-        case 'O': nm = "cos"; r = calc_cos_rad(calc_deg_reduce(v)); break;
-        case 'T': nm = "tan"; r = calc_sin_rad(calc_deg_reduce(v)) / calc_cos_rad(calc_deg_reduce(v)); break;
+        case 'S': nm = "sin"; r = calc_sin_rad(calc_deg ? calc_deg_reduce(v) : calc_rad_reduce(v)); break;
+        case 'O': nm = "cos"; r = calc_cos_rad(calc_deg ? calc_deg_reduce(v) : calc_rad_reduce(v)); break;
+        case 'T': nm = "tan"; { double rd = calc_deg ? calc_deg_reduce(v) : calc_rad_reduce(v); r = calc_sin_rad(rd) / calc_cos_rad(rd); } break;
         default: return;
     }
     calc_format(r, calc_entry);
@@ -2517,6 +2630,7 @@ static void calc_key(char c) {
     else if (c == 'p' || c == 'P') calc_insert_value(3.14159265358979, "pi");
     else if (c == 'e') calc_insert_value(2.718281828459045, "e");
     else if (c == 'a' || c == 'A') calc_insert_value(calc_acc, "Ans");
+    else if (c == 'd' || c == 'D') calc_deg = !calc_deg;
 }
 
 static const char *CALC_LABELS[19] = {
@@ -2596,6 +2710,11 @@ static void calc_draw(Window *w, int cx, int cy, int cw, int ch) {
         fb_fill_rounded(cx + 10, cy + 8, 52, 20, 10, calc_sci ? g_accent : COL(51, 65, 85));
         fb_draw_text(cx + 10 + (52 - fb_text_width(pt, 1)) / 2, cy + 14, pt, COL(255, 255, 255), 1);
     }
+    {
+        const char *dt = calc_deg ? "DEG" : "RAD";
+        fb_fill_rounded(cx + 72, cy + 8, 52, 20, 10, calc_deg ? COL(51, 65, 85) : g_accent);
+        fb_draw_text(cx + 72 + (52 - fb_text_width(dt, 1)) / 2, cy + 14, dt, COL(255, 255, 255), 1);
+    }
     if (calc_expr[0]) {
         int ew = fb_text_width(calc_expr, 1);
         fb_draw_text(cx + cw - 14 - ew, cy + 9, calc_expr, COL(148, 163, 184), 1);
@@ -2632,6 +2751,11 @@ static void calc_click(int mx, int my) {
     int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4, ch = w->h - TITLE_H - 2;
     if (point_in(mx, my, cx + 10, cy + 8, 52, 20)) {
         calc_sci = !calc_sci;
+        g_need_render = 1;
+        return;
+    }
+    if (point_in(mx, my, cx + 72, cy + 8, 52, 20)) {
+        calc_deg = !calc_deg;
         g_need_render = 1;
         return;
     }
@@ -3256,6 +3380,16 @@ static void clk_al_toggle(void) {
     }
     g_need_render = 1;
 }
+static void clk_al_snooze(void) {
+    if (!clk_al_ringing) return;
+    int tot = clk_al_h * 60 + clk_al_m + 5;   /* ring again in 5 minutes */
+    clk_al_h = (tot / 60) % 24;
+    clk_al_m = tot % 60;
+    clk_al_ringing = 0;
+    clk_al_armed = 1;
+    clk_al_last_sig = -1;
+    g_need_render = 1;
+}
 static void clk_sw_toggle(void) {
     if (clk_sw_running) { clk_sw_accum += timer_uptime_ms() - clk_sw_start; clk_sw_running = 0; }
     else { clk_sw_start = timer_uptime_ms(); clk_sw_running = 1; }
@@ -3282,6 +3416,7 @@ static void clock_key(int c) {
         else if (c == '-') clk_al_m = (clk_al_m + 59) % 60;
         else if (c == 'h') clk_al_h = (clk_al_h + 1) % 24;
         else if (c == 'H') clk_al_h = (clk_al_h + 23) % 24;
+        else if ((c == 's' || c == 'S') && clk_al_ringing) clk_al_snooze();
         else return;
         g_need_render = 1;
     }
@@ -3382,9 +3517,16 @@ static void clock_draw(Window *w, int cx, int cy, int cw, int ch) {
             fb_fill_rounded(bx, cy + 140, 84, 36, 10, COL(51, 65, 85));
             fb_draw_text(bx + (84 - fb_text_width(slab[i], 1)) / 2, cy + 154, slab[i], COL(248, 250, 252), 1);
         }
-        const char *lab2 = clk_al_ringing ? "Dismiss" : (clk_al_armed ? "Disarm" : "Set alarm");
-        fb_fill_rounded(cx + 16, cy + 190, 200, 38, 10, clk_al_ringing ? COL(220, 38, 38) : g_accent);
-        fb_draw_text(cx + 16 + (200 - fb_text_width(lab2, 1)) / 2, cy + 201, lab2, COL(255, 255, 255), 1);
+        if (clk_al_ringing) {
+            fb_fill_rounded(cx + 16, cy + 190, 96, 38, 10, g_accent);
+            fb_draw_text(cx + 16 + (96 - fb_text_width("Snooze", 1)) / 2, cy + 201, "Snooze", COL(255, 255, 255), 1);
+            fb_fill_rounded(cx + 120, cy + 190, 96, 38, 10, COL(220, 38, 38));
+            fb_draw_text(cx + 120 + (96 - fb_text_width("Dismiss", 1)) / 2, cy + 201, "Dismiss", COL(255, 255, 255), 1);
+        } else {
+            const char *lab2 = clk_al_armed ? "Disarm" : "Set alarm";
+            fb_fill_rounded(cx + 16, cy + 190, 200, 38, 10, g_accent);
+            fb_draw_text(cx + 16 + (200 - fb_text_width(lab2, 1)) / 2, cy + 201, lab2, COL(255, 255, 255), 1);
+        }
         {
             char st[48];
             if (clk_al_ringing) kstrcpy(st, "Alarm ringing!");
@@ -3404,7 +3546,7 @@ static void clock_draw(Window *w, int cx, int cy, int cw, int ch) {
     {
         const char *hint = clk_mode == 0 ? "Space: start/stop   L: lap   R: reset"
                        : clk_mode == 1 ? "Space: start/pause   R: reset"
-                                       : "Space: set/dismiss  + -: min  h: hour";
+                                       : "Space: set/dismiss  S: snooze  + -: min  h: hour";
         fb_draw_text(cx + (cw - fb_text_width(hint, 1)) / 2, cy + ch - 24, hint, COL(100, 116, 139), 1);
     }
 }
@@ -3466,27 +3608,36 @@ static void clock_click(int mx, int my) {
             }
         }
         if (point_in(mx, my, cx + 16, cy + 190, 200, 38)) {
-            clk_al_toggle();
+            if (clk_al_ringing && mx < cx + 16 + 100) clk_al_snooze();
+            else clk_al_toggle();
             g_need_render = 1;
         }
     }
 }
 
 /* ── Sky Store ── */
-typedef struct { const char *name; const char *desc; const char *size; const char *mono; uint32_t color; } StoreItem;
+typedef struct { const char *name; const char *desc; const char *size; const char *mono; uint32_t color; int app; } StoreItem;
 static const StoreItem STORE_ITEMS[8] = {
-    { "Sky Pets", "A tiny desktop pet", "1.2 MB", "Pe", COL(236, 72, 153) },
-    { "Sky Racer", "Pocket highway racing", "4.8 MB", "Ra", COL(220, 38, 38) },
-    { "Pixel Quest", "Bite-size retro RPG", "6.1 MB", "PQ", COL(124, 58, 237) },
-    { "Rainy Days", "Weather, beautifully", "0.8 MB", "Rd", COL(2, 132, 199) },
-    { "Sky Chess", "Chess vs the CPU", "2.4 MB", "Ch", COL(101, 67, 33) },
-    { "Wave Rider", "Lo-fi focus player", "3.3 MB", "Wr", COL(13, 148, 136) },
-    { "Todo Sky", "Syncing task lists", "0.5 MB", "To", COL(234, 179, 8) },
-    { "Sky Paint+", "Layers + pro brushes", "5.0 MB", "P+", COL(219, 39, 119) },
+    { "Sky Pets", "A tiny desktop pet", "1.2 MB", "Pe", COL(236, 72, 153), -1 },
+    { "Sky Racer", "Pocket highway racing", "4.8 MB", "Ra", COL(220, 38, 38), -1 },
+    { "Pixel Quest", "Bite-size retro RPG", "6.1 MB", "PQ", COL(124, 58, 237), APP_MINES },
+    { "Rainy Days", "Weather, beautifully", "0.8 MB", "Rd", COL(2, 132, 199), -1 },
+    { "Sky Chess", "Chess vs the CPU", "2.4 MB", "Ch", COL(101, 67, 33), -1 },
+    { "Wave Rider", "Lo-fi focus player", "3.3 MB", "Wr", COL(13, 148, 136), -1 },
+    { "Todo Sky", "Syncing task lists", "0.5 MB", "To", COL(234, 179, 8), APP_NOTES },
+    { "Sky Paint+", "Layers + pro brushes", "5.0 MB", "P+", COL(219, 39, 119), APP_PAINT },
 };
 static uint8_t store_owned[8];
 static int store_btn_x[8], store_btn_y[8];
-static char store_status[64] = "8 demo apps - tap GET to install";
+static uint32_t store_dl_at[8];   /* RTC second when the download started */
+static uint8_t store_busy[8];   /* download in progress */
+static uint8_t store_dlf[8];    /* frames drawn while downloading (progress floor) */
+static uint32_t store_now_sec(void) {
+    sky_time_t tt; rtc_now(&tt);
+    return (uint32_t)(days_from_civil(tt.year, tt.month, tt.day) * 86400 +
+                      tt.hour * 3600 + tt.minute * 60 + tt.second);
+}
+static char store_status[64] = "Tap GET to install - installed apps OPEN";
 
 static void store_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
@@ -3520,12 +3671,50 @@ static void store_draw(Window *w, int cx, int cy, int cw, int ch) {
         dtext(bx + 68, by + 30, it->desc, COL(100, 116, 139), 1, bx + 68, card_w - 76);
         fb_draw_text(bx + 68, by + 58, it->size, COL(148, 163, 184), 1);
         int isown = store_owned[i];
-        const char *blab = isown ? "Installed" : "GET";
-        int bw = isown ? 84 : 56;
+        char dlbuf[8];
+        const char *blab = 0;
+        uint32_t bbg = 0, bfg = 0;
+        int bw = 56;
+        if (store_busy[i]) {
+            if (store_dlf[i] < 250) store_dlf[i]++;
+            unsigned p = (store_now_sec() - store_dl_at[i]) * 100u / 3u;   /* ~3 s download */
+            unsigned pf = (unsigned)store_dlf[i] * 2u;
+            if (pf > p) p = pf;
+            if (p >= 100) {
+                store_busy[i] = 0;
+                store_owned[i] = 1;
+                isown = 1;
+                ui_beep(990, 60);
+                kstrcpy(store_status, "Installed ");
+                kstrcat(store_status, it->name);
+            } else {
+                char nb2[8];
+                fmt_u32(nb2, p);
+                kstrcpy(dlbuf, nb2);
+                kstrcat(dlbuf, "%");
+                blab = dlbuf;
+                bw = 84;
+                bbg = COL(199, 210, 254);
+                bfg = COL(49, 46, 129);
+            }
+        }
+        if (!blab) {
+            if (isown) {
+                blab = it->app >= 0 ? "OPEN" : "Installed";
+                bw = 84;
+                bbg = it->app >= 0 ? COL(99, 102, 193) : COL(187, 247, 208);
+                bfg = it->app >= 0 ? COL(255, 255, 255) : COL(22, 101, 52);
+            } else {
+                blab = "GET";
+                bw = 56;
+                bbg = COL(99, 102, 241);
+                bfg = COL(255, 255, 255);
+            }
+        }
         int btnx = bx + card_w - 12 - bw;
         int btny = by + card_h - 34;
-        fb_fill_rounded(btnx, btny, bw, 24, 12, isown ? COL(187, 247, 208) : COL(99, 102, 241));
-        fb_draw_text(btnx + (bw - fb_text_width(blab, 1)) / 2, btny + 7, blab, isown ? COL(22, 101, 52) : COL(255, 255, 255), 1);
+        fb_fill_rounded(btnx, btny, bw, 24, 12, bbg);
+        fb_draw_text(btnx + (bw - fb_text_width(blab, 1)) / 2, btny + 7, blab, bfg, 1);
         store_btn_x[i] = btnx;
         store_btn_y[i] = btny;
     }
@@ -3537,17 +3726,28 @@ static void store_draw(Window *w, int cx, int cy, int cw, int ch) {
 }
 static void store_click(int mx, int my) {
     for (int i = 0; i < 8; i++) {
-        int bw = store_owned[i] ? 84 : 56;
+        int bw = (store_owned[i] || store_busy[i]) ? 84 : 56;
         if (point_in(mx, my, store_btn_x[i], store_btn_y[i], bw, 24)) {
-            if (!store_owned[i]) {
-                store_owned[i] = 1;
-                ui_beep(990, 60);
-                kstrcpy(store_status, "Installed ");
+            if (store_busy[i]) {
+                kstrcpy(store_status, "Downloading ");
                 kstrcat(store_status, STORE_ITEMS[i].name);
-                kstrcat(store_status, " (demo download)");
+                kstrcat(store_status, "...");
+            } else if (!store_owned[i]) {
+                store_busy[i] = 1;
+                store_dl_at[i] = store_now_sec();
+                store_dlf[i] = 0;
+                ui_beep(660, 50);
+                kstrcpy(store_status, "Downloading ");
+                kstrcat(store_status, STORE_ITEMS[i].name);
+                kstrcat(store_status, "...");
+            } else if (STORE_ITEMS[i].app >= 0) {
+                launch_app(STORE_ITEMS[i].app);
+                kstrcpy(store_status, "Launching ");
+                kstrcat(store_status, STORE_ITEMS[i].name);
+                kstrcat(store_status, "...");
             } else {
                 kstrcpy(store_status, STORE_ITEMS[i].name);
-                kstrcat(store_status, " is already installed");
+                kstrcat(store_status, " is installed (demo app)");
             }
             g_need_render = 1;
             return;
@@ -4592,6 +4792,10 @@ static void dispatch_key(int c) {
         g_need_render = 1;
         return;
     }
+    if (c == KEY_CTRL_Z && !g_start_open && focused_type() == APP_PAINT) {
+        paint_undo();
+        return;
+    }
     if ((c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT) && !g_start_open) {
         int ft = focused_type();
         if (ft == APP_TERMINAL && (c == KEY_UP || c == KEY_DOWN))
@@ -4912,6 +5116,7 @@ void gui_run(void) {
             resize_type = -1;
             if (paint_shape_active) paint_shape_commit();
             paint_drawing = 0;
+            paint_journal_end();
             notes_dragging = 0;
             term_dragging = 0;
             paint_last_valid = 0;
