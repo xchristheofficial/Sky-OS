@@ -125,6 +125,38 @@ class SerialDriver:
         return tail.endswith(PROMPT)
 
 
+def xp_bytes(mon, addr, count):
+    dump = _monitor_cmd(mon, f"xp /{count}bx 0x{addr:x}".encode())
+    out = bytearray()
+    for ln in dump.decode("utf-8", "replace").splitlines():
+        if ": 0x" in ln:
+            out += bytes(int(h, 16) for h in re.findall(r"0x([0-9a-fA-F]{2})\b", ln))
+    return bytes(out)
+
+
+def probe_term_input():
+    """Dump the GUI terminal's input buffer + length from guest RAM.
+    Distinguishes UART-reception loss from downstream line handling."""
+    try:
+        elf = ROOT / "build" / "kernel" / "sky-kernel.elf"
+        nm = subprocess.run(["nm", str(elf)], capture_output=True, text=True, timeout=10).stdout
+        syms = {}
+        for ln in nm.splitlines():
+            parts = ln.split()
+            if len(parts) == 3 and parts[2] in ("term_input", "term_input_len"):
+                syms[parts[2]] = int(parts[0], 16)
+        mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        mon.settimeout(2)
+        mon.connect(str(MON_SOCK))
+        buf = xp_bytes(mon, syms["term_input"], 32)
+        ln_raw = xp_bytes(mon, syms["term_input_len"], 4)
+        mon.close()
+        return b"term_input=%r term_input_len=%d" % (
+            buf.split(b"\x00")[0], int.from_bytes(ln_raw.ljust(4, b"\x00")[:4], "little"))
+    except Exception as exc:
+        return f"term probe failed: {exc}".encode()
+
+
 def annotate(title, payload_bytes):
     if not payload_bytes:
         return
@@ -239,6 +271,7 @@ def main():
     monitor_info = b""
     vga_text = ""
     load_report = ""
+    term_probe = b""
     try:
         # wait=on: QEMU holds the guest at reset until we connect, so
         # no early boot output can be missed.
@@ -257,6 +290,20 @@ def main():
 
         prompted = driver.wait_for_prompt(timeout=45, nudge=True)
         print(f"shell prompt reached: {prompted}")
+
+        # Diagnostic: type a partial command (no newline), then dump
+        # the terminal input buffer from guest RAM. Shows whether
+        # printable RX bytes reach term_input at all.
+        term_probe = b""
+        if prompted:
+            driver.send("help")
+            time.sleep(2)
+            driver._pump(0.5)
+            term_probe = probe_term_input()
+            print(f"term probe: {term_probe!r}")
+            driver.send("\n")
+            time.sleep(1)
+            driver._pump(0.5)
 
         answered = {}
         for cmd, needle in COMMANDS:
@@ -330,6 +377,7 @@ def main():
             exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln
                    or "v=0d" in ln][:24]
             annotate("QemuExceptionsB64", "\n".join(exc).encode())
+        annotate("QemuTermProbeB64", term_probe)
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
