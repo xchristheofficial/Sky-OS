@@ -617,6 +617,24 @@ static void term_submit(void) {
         g_need_render = 1;
         return;
     }
+    if (first_word_is(cmd, "theme")) {
+        char m[48];
+        theme_idx = (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
+        g_accent = THEMES[theme_idx].accent;
+        kstrcpy(m, "Wallpaper theme: ");
+        kstrcat(m, THEMES[theme_idx].name);
+        term_append(m);
+        kprint(PROMPT);
+        g_need_render = 1;
+        return;
+    }
+    if (first_word_is(cmd, "glass")) {
+        g_glass = !g_glass;
+        term_append(g_glass ? "Frosted glass on." : "Frosted glass off.");
+        kprint(PROMPT);
+        g_need_render = 1;
+        return;
+    }
     {
         static const struct { const char *cmd; int app; } APP_CMDS[] = {
             {"sky-terminal-app", APP_TERMINAL}, {"sky-files", APP_FILES},
@@ -691,7 +709,7 @@ static void term_feed_char(int c, int from_serial) {
             "sky-ai", "qemu", "reboot", "shutdown",
             "sky-terminal-app", "sky-files", "sky-ai-app", "sky-paint",
             "sky-calculator-app", "sky-minesweeper", "sky-notes", "sky-clock", "sky-store",
-            "sky-monitor", "sky-settings", "sky-about"
+            "sky-monitor", "sky-settings", "sky-about", "theme", "glass"
         };
         int n = (int)(sizeof(CMDS) / sizeof(CMDS[0]));
         int plen = term_input_len;
@@ -1342,6 +1360,14 @@ static void ai_submit(void) {
         g_need_render = 1;
         ai_reply("Next wallpaper, coming right up!");
     }
+    else if (contains_ci(text, "glass") || contains_ci(text, "frosted") || contains_ci(text, "transparent")) {
+        g_glass = !g_glass;
+        g_need_render = 1;
+        ai_reply(g_glass ? "Frosted glass on - blur away." : "Frosted glass off - flat panels.");
+    }
+    else if (contains_ci(text, "who are you") || contains_ci(text, "your name")) {
+        ai_reply("I'm Sky AI, the native assistant inside Sky OS 1.0 - no cloud, just kernel.");
+    }
     else if (contains_ci(text, "coin")) {
         ai_reply((timer_uptime_ms() >> 12) & 1 ? "Flipping... it's Heads!" : "Flipping... it's Tails!");
     }
@@ -1388,14 +1414,20 @@ static void ai_submit(void) {
         ai_reply("Ask me to open apps, tell the time, or run a command.");
     }
     else if (contains_ci(text, "help")) {
-        ai_reply("Try: 'open paint', 'what time is it?', 'skyfetch'.");
+        ai_reply("Try: 'open paint', 'what time is it?', 'joke', 'glass'.");
         ai_reply("Or prefix any shell command with 'run ' - e.g. 'run ls'.");
     }
     else if (contains_ci(text, "thank")) {
         ai_reply("You're welcome! Anything else?");
     }
     else if (contains_ci(text, "joke")) {
-        ai_reply("Why did the kernel panic at the party? It had too many interrupts.");
+        static const char *JOKES[3] = {
+            "Why did the kernel panic at the party? It had too many interrupts.",
+            "There are only 10 types of people: those who understand binary and those who don't.",
+            "I told the CPU to chill. Now it runs at half speed, but it is much cooler."
+        };
+        static int joke_n = 0;
+        ai_reply(JOKES[joke_n++ % 3]);
     }
     else {
         ai_reply("I can open apps, check the time, show system info,");
@@ -1501,7 +1533,9 @@ static uint8_t paint_canvas[PAINT_W * PAINT_H];
 static int paint_ready = 0;
 static uint32_t paint_color = COL(15, 23, 42);
 static int paint_brush = 3;
-static int paint_tool = 0;   /* 0 = brush, 1 = fill bucket */
+static int paint_tool = 0;   /* 0 brush, 1 fill, 2 line, 3 rect, 4 ellipse */
+static int paint_shape_active = 0;
+static int paint_shape_x0 = 0, paint_shape_y0 = 0, paint_shape_x1 = 0, paint_shape_y1 = 0;
 static int paint_selected = 0;
 static int paint_drawing = 0;
 static int paint_last_valid = 0;
@@ -1532,7 +1566,7 @@ static void paint_ensure(void) {
 
 static void paint_canvas_origin(Window *w, int *ox, int *oy) {
     *ox = w->x + 18;
-    *oy = w->y + TITLE_H + 54;
+    *oy = w->y + TITLE_H + 88;
 }
 
 static void paint_palette_rect(Window *w, int i, int *x, int *y) {
@@ -1558,12 +1592,69 @@ static void paint_stamp_canvas(int px, int py) {
         }
 }
 
+/* Parabolic sine in 1/64ths over a 256-step turn: each quadrant is
+ * r*(128-r)/64 (mirrored on odd quadrants), which is C1-smooth at the
+ * joins — ellipse outlines come out round, no libm needed. */
+static int paint_sin64(int ph) {
+    ph &= 255;
+    int q = ph >> 6, rr = ph & 63;
+    int base = (q & 1) ? (64 - rr) * (64 + rr) / 64 : rr * (128 - rr) / 64;
+    return (q & 2) ? -base : base;
+}
+static int paint_cos64(int ph) { return paint_sin64(ph + 64); }
+
+static void paint_shape_segment(int x0, int y0, int x1, int y1) {
+    int dx = x1 - x0, dy = y1 - y0;
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    int steps = adx > ady ? adx : ady;
+    if (steps < 1) steps = 1;
+    for (int i = 0; i <= steps; i++)
+        paint_stamp_canvas(x0 + dx * i / steps, y0 + dy * i / steps);
+}
+
+/* Rasterise the dragged shape into the canvas (on mouse release). */
+static void paint_shape_commit(void) {
+    if (!paint_shape_active) return;
+    paint_shape_active = 0;
+    int x0 = paint_shape_x0, y0 = paint_shape_y0, x1 = paint_shape_x1, y1 = paint_shape_y1;
+    if (paint_tool == 2) {
+        paint_shape_segment(x0, y0, x1, y1);
+    } else if (paint_tool == 3) {
+        int xa = x0 < x1 ? x0 : x1, xb = x0 < x1 ? x1 : x0;
+        int ya = y0 < y1 ? y0 : y1, yb = y0 < y1 ? y1 : y0;
+        paint_shape_segment(xa, ya, xb, ya);
+        paint_shape_segment(xb, ya, xb, yb);
+        paint_shape_segment(xb, yb, xa, yb);
+        paint_shape_segment(xa, yb, xa, ya);
+    } else if (paint_tool == 4) {
+        int cxp = (x0 + x1) / 2, cyp = (y0 + y1) / 2;
+        int rx = (x1 > x0 ? x1 - x0 : x0 - x1) / 2;
+        int ry = (y1 > y0 ? y1 - y0 : y0 - y1) / 2;
+        int steps = 24 + 2 * (rx + ry);
+        int pxp = cxp + rx, pyp = cyp;
+        for (int i = 1; i <= steps; i++) {
+            int ph = i * 256 / steps;
+            int sxp = cxp + rx * paint_cos64(ph) / 64;
+            int syp = cyp + ry * paint_sin64(ph) / 64;
+            paint_shape_segment(pxp, pyp, sxp, syp);
+            pxp = sxp; pyp = syp;
+        }
+    }
+    g_need_render = 1;
+}
+
 static void paint_stroke_to(int mx, int my) {
     Window *w = &g_windows[APP_PAINT];
     if (!w->used) return;
     int ox, oy;
     paint_canvas_origin(w, &ox, &oy);
     int px = mx - ox, py = my - oy;
+    if (paint_tool >= 2 && paint_shape_active) {
+        paint_shape_x1 = px < 0 ? 0 : (px >= PAINT_W ? PAINT_W - 1 : px);
+        paint_shape_y1 = py < 0 ? 0 : (py >= PAINT_H ? PAINT_H - 1 : py);
+        g_need_render = 1;
+        return;
+    }
     if (px < -20 || py < -20 || px >= PAINT_W + 20 || py >= PAINT_H + 20) { paint_last_valid = 0; return; }
     if (!paint_last_valid) {
         paint_stamp_canvas(px, py);
@@ -1629,8 +1720,8 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
     paint_ensure();
     fb_fill_rect(cx, cy, cw, ch, COL(226, 232, 240));
     /* toolbar panel behind the controls */
-    fb_fill_rounded_gradient(cx + 8, cy + 5, cw - 16, 42, 10, COL(248, 250, 252), COL(203, 213, 225));
-    fb_fill_rect(cx + 12, cy + 46, cw - 24, 1, COL(203, 213, 225));
+    fb_fill_rounded_gradient(cx + 8, cy + 5, cw - 16, 76, 10, COL(248, 250, 252), COL(203, 213, 225));
+    fb_fill_rect(cx + 12, cy + 80, cw - 24, 1, COL(203, 213, 225));
     dtext(cx + 16, cy + 8, "Palette", COL(71, 85, 105), 1, cx, cw);
     for (int i = 0; i < 10; i++) {
         int x, y;
@@ -1658,16 +1749,20 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
     fb_fill_rounded_gradient(cbx, cby, 80, 28, 10, COL(251, 113, 133), COL(225, 29, 72));
     fb_fill_rounded(cbx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
     dtext(cbx + 22, cby + 10, "Clear", COL(255, 255, 255), 1, cx, cw);
-    /* fill-bucket tool toggle (left of Clear) */
-    int fbx = cx + cw - 188, fby = cy + 10;
-    if (paint_tool == 1) {
-        fb_fill_rounded(fbx - 2, fby - 2, 84, 32, 11, COL(15, 23, 42));
-        fb_fill_rounded_gradient(fbx, fby, 80, 28, 10, COL(56, 189, 248), COL(2, 132, 199));
-        fb_fill_rounded(fbx + 4, fby + 3, 72, 8, 4, COL(255, 255, 255));
-        dtext(fbx + 26, fby + 10, "Fill", COL(255, 255, 255), 1, cx, cw);
-    } else {
-        fb_fill_rounded_gradient(fbx, fby, 80, 28, 10, COL(226, 232, 240), COL(148, 163, 184));
-        dtext(fbx + 26, fby + 10, "Fill", COL(71, 85, 105), 1, cx, cw);
+    /* tool buttons: brush / fill / line / rect / ellipse */
+    {
+        static const char *TLAB[5] = { "Brush", "Fill", "Line", "Rect", "Ellipse" };
+        for (int ti = 0; ti < 5; ti++) {
+            int tbx = cx + 16 + ti * 76, tby = cy + 48;
+            if (paint_tool == ti) {
+                fb_fill_rounded(tbx - 2, tby - 2, 72, 26, 9, COL(15, 23, 42));
+                fb_fill_rounded_gradient(tbx, tby, 68, 22, 8, COL(85, 200, 250), COL(2, 132, 199));
+                dtext(tbx + 10, tby + 7, TLAB[ti], COL(255, 255, 255), 1, cx, cw);
+            } else {
+                fb_fill_rounded_gradient(tbx, tby, 68, 22, 8, COL(255, 255, 255), COL(226, 232, 240));
+                dtext(tbx + 10, tby + 7, TLAB[ti], COL(71, 85, 105), 1, cx, cw);
+            }
+        }
     }
     /* canvas with a soft shadow frame */
     int ox, oy;
@@ -1688,6 +1783,32 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
                 volatile uint32_t *dst = &fb->pixels[(dy0 + yy2) * fb->pitch_pixels + dx0];
                 const uint8_t *src = &paint_canvas[(sy0 + yy2) * PAINT_W + sx0];
                 for (int xx2 = 0; xx2 < cwid; xx2++) dst[xx2] = paint_index_color(src[xx2]);
+            }
+        }
+    }
+    /* live shape preview (rasterised into the canvas on release) */
+    if (paint_shape_active) {
+        int x0 = ox + paint_shape_x0, y0 = oy + paint_shape_y0;
+        int x1 = ox + paint_shape_x1, y1 = oy + paint_shape_y1;
+        int th3 = paint_brush > 1 ? paint_brush : 1;
+        if (paint_tool == 2) {
+            draw_line(x0, y0, x1, y1, paint_color, th3);
+        } else if (paint_tool == 3) {
+            draw_line(x0, y0, x1, y0, paint_color, th3);
+            draw_line(x1, y0, x1, y1, paint_color, th3);
+            draw_line(x1, y1, x0, y1, paint_color, th3);
+            draw_line(x0, y1, x0, y0, paint_color, th3);
+        } else if (paint_tool == 4) {
+            int cxp = (x0 + x1) / 2, cyp = (y0 + y1) / 2;
+            int rx = (x1 > x0 ? x1 - x0 : x0 - x1) / 2;
+            int ry = (y1 > y0 ? y1 - y0 : y0 - y1) / 2;
+            int pxp = cxp + rx, pyp = cyp;
+            for (int i = 1; i <= 48; i++) {
+                int ph = i * 256 / 48;
+                int sxp = cxp + rx * paint_cos64(ph) / 64;
+                int syp = cyp + ry * paint_sin64(ph) / 64;
+                draw_line(pxp, pyp, sxp, syp, paint_color, th3);
+                pxp = sxp; pyp = syp;
             }
         }
     }
@@ -1714,10 +1835,11 @@ static void paint_click(int mx, int my) {
             return;
         }
     }
-    {
-        int fbx = w->x + 2 + (w->w - 4) - 188, fby = w->y + TITLE_H + 10;
-        if (mx >= fbx && mx < fbx + 80 && my >= fby && my < fby + 28) {
-            paint_tool = !paint_tool;
+    for (int ti = 0; ti < 5; ti++) {
+        int tbx = w->x + 2 + 16 + ti * 76, tby = w->y + TITLE_H + 48;
+        if (mx >= tbx && mx < tbx + 68 && my >= tby && my < tby + 22) {
+            paint_tool = ti;
+            paint_shape_active = 0;
             g_need_render = 1;
             return;
         }
@@ -1727,6 +1849,15 @@ static void paint_click(int mx, int my) {
     if (mx >= ox - 3 && mx < ox + PAINT_W + 3 && my >= oy - 3 && my < oy + PAINT_H + 3) {
         if (paint_tool == 1) {
             paint_fill(mx - ox, my - oy);
+            g_need_render = 1;
+            return;
+        }
+        if (paint_tool >= 2) {
+            paint_shape_active = 1;
+            paint_shape_x0 = paint_shape_x1 = (mx - ox < 0) ? 0 : (mx - ox >= PAINT_W ? PAINT_W - 1 : mx - ox);
+            paint_shape_y0 = paint_shape_y1 = (my - oy < 0) ? 0 : (my - oy >= PAINT_H ? PAINT_H - 1 : my - oy);
+            paint_drawing = 1;
+            paint_last_valid = 0;
             g_need_render = 1;
             return;
         }
@@ -1805,7 +1936,7 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
             int px = cx + 16 + ci * (cardw3 + 10);
             draw_soft_shadow(px, y, cardw3, 54, 10);
             fb_fill_rounded(px, y, cardw3, 54, 10, COL(255, 255, 255));
-            const char *lab = ci == 0 ? "CPU" : (ci == 1 ? "RAM" : "UPTIME");
+            const char *lab = ci == 0 ? "CPU" : (ci == 1 ? "RAM FREE" : "UPTIME");
             draw_text_tracked(px + 12, y + 9, lab, COL(100, 116, 139), 1, 2);
             if (ci == 0) {
                 char val[16];
@@ -1816,9 +1947,18 @@ static void monitor_draw(Window *w, int cx, int cy, int cw, int ch) {
                 kstrcat(val, "%");
                 fb_draw_text(px + 12, y + 24, val, cpu_load > 75 ? COL(220, 38, 38) : COL(15, 23, 42), 2);
             } else if (ci == 1) {
-                fb_draw_text(px + 12, y + 24, "37%", COL(15, 23, 42), 2);
+                /* real numbers: kernel image+BSS vs the conventional-memory ceiling */
+                extern char __bss_end;
+                unsigned used = (unsigned)(uintptr_t)&__bss_end - 0x10000u;
+                unsigned total = 0x9FC00u - 0x10000u;
+                char val[16]; char tmp[16];
+                val[0] = '\0';
+                fmt_u32(tmp, (total - used) / 1024u);
+                kstrcat(val, tmp);
+                kstrcat(val, " KB");
+                fb_draw_text(px + 12, y + 24, val, COL(15, 23, 42), 2);
                 fb_fill_rounded(px + 12, y + 44, cardw3 - 24, 7, 3, COL(226, 232, 240));
-                fb_fill_rounded_gradient(px + 12, y + 44, (cardw3 - 24) * 37 / 100, 7, 3,
+                fb_fill_rounded_gradient(px + 12, y + 44, (cardw3 - 24) * (int)(used * 100 / total) / 100, 7, 3,
                                          lerp_color(g_accent, COL(255, 255, 255), 25),
                                          lerp_color(g_accent, COL(0, 0, 0), 10));
             } else {
@@ -2832,9 +2972,19 @@ static void notes_draw(Window *w, int cx, int cy, int cw, int ch) {
             kstrcat(sb, nb);
             kstrcat(sb, " chars - Ctrl+C copy, Ctrl+X cut");
         } else {
+            int words3 = 0, inw3 = 0;
+            for (int wi = 0; wi < notes_len; wi++) {
+                char wc = notes_buf[wi];
+                int sp3 = (wc == ' ' || wc == '\n' || wc == '\t' || wc == '\r');
+                if (!sp3 && !inw3) words3++;
+                inw3 = !sp3;
+            }
             fmt_u32(nb, (unsigned)notes_len);
             kstrcpy(sb, nb);
-            kstrcat(sb, " chars - kept in memory");
+            kstrcat(sb, " chars, ");
+            fmt_u32(nb, (unsigned)words3);
+            kstrcat(sb, nb);
+            kstrcat(sb, " words");
         }
     }
     fb_draw_text(cx + cw - 14 - fb_text_width(sb, 1), sy + 4, sb, COL(148, 163, 184), 1);
@@ -3347,10 +3497,12 @@ static void draw_window(Window *w) {
     int focused = focused_type() == w->type;
     int x = w->x, y = w->y, ww = w->w, hh = w->h;
     draw_soft_shadow(x, y, ww, hh, 12);
-    fb_fill_rounded(x - 1, y - 1, ww + 2, hh + 2, 13, focused ? g_accent : COL(100, 116, 139));
+    fb_fill_rounded(x - 1, y - 1, ww + 2, hh + 2, 13, focused ? lerp_color(g_accent, COL(255, 255, 255), 45) : COL(203, 213, 225));
     fb_fill_rounded(x, y, ww, hh, 12, COL(248, 250, 252));
-    uint32_t t_top = focused ? lerp_color(g_accent, COL(255, 255, 255), 22) : COL(148, 163, 184);
-    uint32_t t_bot = focused ? lerp_color(g_accent, COL(0, 0, 0), 34) : COL(100, 116, 139);
+    /* Mica-style titlebar: near-white gradient blending into the
+     * content, dark titles — the accent lives in the buttons/icon. */
+    uint32_t t_top = focused ? COL(252, 252, 253) : COL(237, 239, 243);
+    uint32_t t_bot = focused ? COL(242, 244, 247) : COL(226, 229, 235);
     fb_fill_rounded_gradient(x, y, ww, TITLE_H, 12, t_top, t_bot);
     fb_blend_rect(x + 12, y + 1, ww - 24, 1, COL(255, 255, 255), 70);
     fb_fill_rect(x, y + TITLE_H - 12, ww, 12, t_bot);
@@ -3363,7 +3515,7 @@ static void draw_window(Window *w) {
         title[ti++] = ch;
     }
     title[ti] = '\0';
-    draw_text_shadow(x + 36, y + 13, title, COL(255, 255, 255), 1);
+    fb_draw_text(x + 36, y + 13, title, focused ? COL(15, 23, 42) : COL(100, 116, 139), 1);
     fb_fill_rect(x + 2, y + TITLE_H, ww - 4, 1, COL(203, 213, 225));
 
     struct { int off; uint32_t col; } btns[3] = {
@@ -3737,12 +3889,33 @@ static void draw_win_menu(void) {
 
 static void handle_mouse_right(int mx, int my); /* fwd: defined after handle_mouse_press */
 
+static int drag_type = -1; /* declared here so the snap preview in render_scene can read it */
+
 static void render_scene(void) {
     cursor_shown = 0; /* scene overwrites whatever was under the cursor */
     draw_wallpaper();
     draw_desktop_widget();
     if (cal_open) draw_calendar();
     draw_desktop_icons();
+    /* snap preview: ghost of the target rect while dragging to an edge,
+     * drawn under the windows so the dragged window stays crisp on top.
+     * cursor_dx/dy hold the last drawn mouse position (one frame stale). */
+    if (drag_type >= 0 && g_windows[drag_type].used && !g_windows[drag_type].maximized) {
+        int H = g_fh - TASKBAR_H;
+        int mx = cursor_dx, my = cursor_dy;
+        int px = 0, py = 0, pw = 0, ph = 0;
+        if (mx <= 10 && my <= 10) { pw = g_fw / 2; ph = H / 2; }
+        else if (mx >= g_fw - 11 && my <= 10) { px = g_fw - g_fw / 2; pw = g_fw / 2; ph = H / 2; }
+        else if (mx <= 10 && my >= H - 26) { py = H - H / 2; pw = g_fw / 2; ph = H / 2; }
+        else if (mx >= g_fw - 11 && my >= H - 26) { px = g_fw - g_fw / 2; py = H - H / 2; pw = g_fw / 2; ph = H / 2; }
+        else if (my <= 3) { pw = g_fw; ph = H; }
+        else if (mx <= 10) { pw = g_fw / 2; ph = H; }
+        else if (mx >= g_fw - 11) { px = g_fw - g_fw / 2; pw = g_fw / 2; ph = H; }
+        if (pw > 0) {
+            fb_blend_rounded(px + 8, py + 8, pw - 16, ph - 16, 12, g_accent, 42);
+            fb_blend_rounded(px + 8, py + 8, pw - 16, ph - 16, 12, COL(255, 255, 255), 16);
+        }
+    }
     for (int i = 0; i < g_zcount; i++) {
         Window *w = &g_windows[g_zorder[i]];
         if (w->used && !w->minimized) draw_window(w);
@@ -3752,8 +3925,8 @@ static void render_scene(void) {
         Window *aw = &g_windows[win_anim_type];
         uint32_t el = timer_uptime_ms() - win_anim_start;
         int alpha = 0;
-        if (win_anim_mode == 1) alpha = el >= 260 ? 0 : 170 - (170 * (int)el) / 260;
-        else alpha = el >= 180 ? 190 : (190 * (int)el) / 180;
+        if (win_anim_mode == 1) { int rem = 260 - (int)el; alpha = rem <= 0 ? 0 : 170 * rem * rem / (260 * 260); }
+        else alpha = el >= 180 ? 190 : 190 * (int)el * (int)el / (180 * 180);
         if (alpha > 0) fb_blend_rounded(aw->x, aw->y, aw->w, aw->h, 12, COL(2, 6, 23), alpha);
     }
     if (g_start_open) draw_start_menu();
@@ -3763,7 +3936,7 @@ static void render_scene(void) {
 }
 
 /* ── mouse handling ── */
-static int drag_type = -1;
+/* drag_type is declared above render_scene */
 static int drag_offx = 0, drag_offy = 0;
 static int resize_type = -1, resize_mode = 0;   /* 1=right edge, 2=bottom edge, 3=corner */
 static int resize_sx = 0, resize_sy = 0, resize_sw = 0, resize_sh = 0;
@@ -4405,6 +4578,7 @@ void gui_run(void) {
             }
             drag_type = -1;
             resize_type = -1;
+            if (paint_shape_active) paint_shape_commit();
             paint_drawing = 0;
             notes_dragging = 0;
             term_dragging = 0;
