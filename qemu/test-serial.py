@@ -385,6 +385,9 @@ def main():
         print("QEMU BOOT TEST: FAIL — see log above.", file=sys.stderr)
         raw = transcript.encode()
         annotate("QemuSerialSize", str(len(raw)).encode())
+        # NOTE: GitHub keeps only the first ~10 titled annotations per
+        # check run — emit the most valuable diagnostics first.
+        annotate("QemuTermProbeB64", term_probe[-2500:])
         annotate("QemuDriverErrorB64", driver_error.encode())
         annotate("QemuSerialLogHeadB64", raw[:2000])
         annotate("QemuSerialLogTailB64", raw[-3000:])
@@ -401,7 +404,6 @@ def main():
             exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln
                    or "v=0d" in ln][:24]
             annotate("QemuExceptionsB64", "\n".join(exc).encode())
-        annotate("QemuTermProbeB64", term_probe[-2500:])
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
