@@ -11,7 +11,7 @@ OBJCOPY ?= objcopy
 
 # The bootloader loads this many 512-byte sectors after the boot sector.
 # The build FAILS loudly if the kernel outgrows it.
-LOAD_SECTORS := 240
+LOAD_SECTORS := 256
 
 BUILD   := ../build
 KDIR    := $(BUILD)/kernel
