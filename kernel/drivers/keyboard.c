@@ -93,6 +93,7 @@ int keyboard_getc(void) {
         if (b == 'x') return KEY_CTRL_X;
         if (b == 'f') return KEY_CTRL_F;
         if (b == 'z') return KEY_CTRL_Z;
+        if (b == 'y') return KEY_CTRL_Y;
         return 0;
     }
     return (unsigned char)c;

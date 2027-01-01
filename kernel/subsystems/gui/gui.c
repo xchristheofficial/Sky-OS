@@ -621,7 +621,12 @@ static void term_submit(void) {
     }
     if (first_word_is(cmd, "theme")) {
         char m[48];
-        theme_idx = (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
+        const char *rest = cmd + 5;
+        while (*rest == ' ') rest++;
+        int picked = -1;
+        for (int i = 0; i < 4; i++)
+            if (*rest && contains_ci(THEMES[i].name, rest)) picked = i;
+        theme_idx = picked >= 0 ? picked : (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
         g_accent = THEMES[theme_idx].accent;
         kstrcpy(m, "Wallpaper theme: ");
         kstrcat(m, THEMES[theme_idx].name);
@@ -715,6 +720,23 @@ static void term_submit(void) {
             }
         }
     }
+    if (first_word_is(cmd, "ps")) {
+        int any = 0;
+        for (int i = 0; i < APP_COUNT; i++) {
+            if (g_windows[i].used) {
+                char m[64];
+                kstrcpy(m, "  ");
+                kstrcat(m, APPS[i].name);
+                if (g_windows[i].minimized) kstrcat(m, " (minimized)");
+                term_append(m);
+                any = 1;
+            }
+        }
+        if (!any) term_append("No windows open.");
+        kprint(PROMPT);
+        g_need_render = 1;
+        return;
+    }
     terminal_capture_begin();
     shell_execute(cmd);
     term_append_capture(terminal_capture_end());
@@ -767,7 +789,7 @@ static void term_feed_char(int c, int from_serial) {
             "sky-ai", "qemu", "reboot", "shutdown",
             "sky-terminal-app", "sky-files", "sky-ai-app", "sky-paint",
             "sky-calculator-app", "sky-minesweeper", "sky-notes", "sky-clock", "sky-store",
-            "sky-monitor", "sky-settings", "sky-about", "theme", "glass"
+            "sky-monitor", "sky-settings", "sky-about", "theme", "glass", "ps", "open", "close", "apps"
         };
         int n = (int)(sizeof(CMDS) / sizeof(CMDS[0]));
         int plen = term_input_len;
@@ -957,6 +979,10 @@ static int files_name_target = -1;
 static int files_trash_view = 0;
 static int files_trash_sel = -1;
 static int files_pill_x = 0, files_pill_y = 0, files_pill_w = 0;
+static char files_filter[32];
+static int files_filter_len = 0;
+static int files_filter_active = 0;
+static int files_filter_x = 0, files_filter_y = 0, files_filter_w = 0;
 
 static const FEntry *files_entries(int *out_n);
 
@@ -1015,6 +1041,7 @@ static void files_begin_input(int is_folder, int is_rename) {
     files_name_is_folder = is_folder;
     files_name_rename = is_rename;
     files_name_active = 1;
+    files_filter_active = 0;
 }
 static void files_input_commit(void) {
     files_name_active = 0;
@@ -1044,6 +1071,20 @@ static void files_input_commit(void) {
     }
 }
 static void files_input_key(int c) {
+    if (files_filter_active) {
+        if (c == '\n') { files_filter_active = 0; return; }
+        if (c == '\b') {
+            if (files_filter_len > 0) files_filter[--files_filter_len] = '\0';
+            files_sel = -1;
+            return;
+        }
+        if (c >= 32 && c < 127 && files_filter_len < 31) {
+            files_filter[files_filter_len++] = (char)c;
+            files_filter[files_filter_len] = '\0';
+            files_sel = -1;
+        }
+        return;
+    }
     if (c == '\n') { files_input_commit(); return; }
     if (c == '\b') {
         if (files_name_len > 0) files_name_buf[--files_name_len] = '\0';
@@ -1083,8 +1124,8 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     (void)w;
     fb_fill_rect(cx, cy, cw, ch, COL(248, 250, 252));
     /* toolbar: light gradient strip with a hairline base */
-    fb_fill_rounded_gradient(cx, cy, cw, 34, 6, COL(241, 245, 249), COL(203, 213, 225));
-    fb_fill_rect(cx, cy + 34, cw, 1, COL(203, 213, 225));
+    fb_fill_rounded_gradient(cx, cy, cw, 62, 6, COL(241, 245, 249), COL(203, 213, 225));
+    fb_fill_rect(cx, cy + 62, cw, 1, COL(203, 213, 225));
     if (files_depth > 0) {
         /* up button + breadcrumb: Sky OS / <dir> */
         fb_fill_rounded(cx + 8, cy + 6, 22, 22, 7, COL(255, 255, 255));
@@ -1121,6 +1162,25 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         }
     }
 
+    /* filter field (toolbar second row) */
+    {
+        files_filter_x = cx + 12;
+        files_filter_y = cy + 40;
+        files_filter_w = cw - 24;
+        fb_fill_rounded(files_filter_x, files_filter_y, files_filter_w, 22, 8,
+                        files_filter_active ? COL(255, 255, 255) : COL(230, 236, 245));
+        if (files_filter[0]) {
+            dtext(files_filter_x + 10, files_filter_y + 5, files_filter, COL(15, 23, 42), 1, cx, cw);
+            if (files_filter_active)
+                fb_fill_rect(files_filter_x + 10 + fb_text_width(files_filter, 1) + 2, files_filter_y + 5, 8, 12, g_accent);
+            int xx = files_filter_x + files_filter_w - 18;
+            draw_line(xx, files_filter_y + 7, xx + 8, files_filter_y + 15, COL(100, 116, 139), 2);
+            draw_line(xx + 8, files_filter_y + 7, xx, files_filter_y + 15, COL(100, 116, 139), 2);
+        } else {
+            dtext(files_filter_x + 10, files_filter_y + 5, "Filter files...", COL(148, 163, 184), 1, cx, cw);
+        }
+    }
+
     int n;
     const FEntry *entries;
     if (files_trash_view) {
@@ -1149,9 +1209,10 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     }
     int first = (files_depth > 0 || files_trash_view) ? -1 : 0; /* -1 = ".." parent row */
     files_row_count = 0;
-    int y = cy + 44;
+    int y = cy + 72;
     for (int idx = first; idx < n; idx++) {
         if (y + 30 > cy + ch - 34) break;
+        if (idx >= 0 && files_filter[0] && !contains_ci(entries[idx].name, files_filter)) continue;
         int is_parent = idx < 0;
         const char *name = is_parent ? ".." : entries[idx].name;
         int folder = is_parent ? 1 : entries[idx].folder;
@@ -1189,6 +1250,12 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         }
         y += 30;
     }
+    int shown = n;
+    if (files_filter[0]) {
+        shown = 0;
+        for (int i = 0; i < n; i++)
+            if (contains_ci(entries[i].name, files_filter)) shown++;
+    }
     /* status / name-input strip */
     {
         int sy2 = cy + ch - 28;
@@ -1206,15 +1273,17 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
             char nb2[12];
             if (files_trash_view) {
                 kstrcpy(stb, "Trash  -  ");
-                fmt_u32(nb2, (unsigned)n);
+                fmt_u32(nb2, (unsigned)(files_filter[0] ? shown : n));
                 kstrcat(stb, nb2);
+                if (files_filter[0]) { kstrcat(stb, " of "); fmt_u32(nb2, (unsigned)n); kstrcat(stb, nb2); }
                 kstrcat(stb, n == 1 ? " item" : " items");
             } else {
                 kstrcpy(stb, "Sky OS");
                 if (files_depth > 0) { kstrcat(stb, " / "); kstrcat(stb, files_dir); }
                 kstrcat(stb, "  -  ");
-                fmt_u32(nb2, (unsigned)n);
+                fmt_u32(nb2, (unsigned)(files_filter[0] ? shown : n));
                 kstrcat(stb, nb2);
+                if (files_filter[0]) { kstrcat(stb, " of "); fmt_u32(nb2, (unsigned)n); kstrcat(stb, nb2); }
                 kstrcat(stb, n == 1 ? " item" : " items");
             }
             dtext(cx + 14, sy2 + 6, stb, COL(100, 116, 139), 1, cx, cw);
@@ -1248,9 +1317,23 @@ static void files_click(int mx, int my) {
         files_trash_view = !files_trash_view;
         files_trash_sel = -1;
         files_name_active = 0;
+        files_filter_active = 0;
         g_need_render = 1;
         return;
     }
+    if (point_in(mx, my, files_filter_x, files_filter_y, files_filter_w, 22)) {
+        if (files_filter[0] && mx >= files_filter_x + files_filter_w - 24) {
+            files_filter[0] = '\0';
+            files_filter_len = 0;
+            files_sel = -1;
+        } else {
+            files_filter_active = 1;
+            files_name_active = 0;
+        }
+        g_need_render = 1;
+        return;
+    }
+    files_filter_active = 0;
     int bx1, bx2, bx3, bx4;
     files_btn_rects(cx, cw, &bx1, &bx2, &bx3, &bx4);
     int by = cy + 6, bh = 22;
@@ -1414,9 +1497,19 @@ static void ai_submit(void) {
     else if (contains_ci(text, "open about")) { launch_app(APP_ABOUT); ai_reply("Opening About Sky OS."); }
     else if (contains_ci(text, "open sky ai")) { ai_reply("I'm right here. Ask me anything - try \"help\"."); }
     else if (contains_ci(text, "wallpaper") || contains_ci(text, "theme")) {
-        theme_idx = (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
+        int picked = -1;
+        for (int i = 0; i < 4; i++)
+            if (contains_ci(text, THEMES[i].name)) picked = i;
+        theme_idx = picked >= 0 ? picked : (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
+        g_accent = THEMES[theme_idx].accent;
         g_need_render = 1;
-        ai_reply("Next wallpaper, coming right up!");
+        if (picked >= 0) {
+            char msg[64];
+            kstrcpy(msg, "Theme set to ");
+            kstrcat(msg, THEMES[theme_idx].name);
+            kstrcat(msg, ".");
+            ai_reply(msg);
+        } else ai_reply("Next wallpaper, coming right up!");
     }
     else if (contains_ci(text, "glass") || contains_ci(text, "frosted") || contains_ci(text, "transparent")) {
         g_glass = !g_glass;
@@ -1428,6 +1521,15 @@ static void ai_submit(void) {
     }
     else if (contains_ci(text, "coin")) {
         ai_reply((timer_uptime_ms() >> 12) & 1 ? "Flipping... it's Heads!" : "Flipping... it's Tails!");
+    }
+    else if (contains_ci(text, "dice") || contains_ci(text, "roll")) {
+        char nb[12];
+        char msg[64];
+        fmt_u32(nb, (unsigned)(((timer_uptime_ms() * 2654435761u) >> 9) % 6 + 1));
+        kstrcpy(msg, "Rolling... you got a ");
+        kstrcat(msg, nb);
+        kstrcat(msg, "!");
+        ai_reply(msg);
     }
     else if (contains_ci(text, "how many apps")) {
         char nb[12];
@@ -1486,6 +1588,19 @@ static void ai_submit(void) {
         };
         static int joke_n = 0;
         ai_reply(JOKES[joke_n++ % 3]);
+    }
+    else if (contains_ci(text, "close all") || contains_ci(text, "close everything")) {
+        int n = 0;
+        for (int i = 0; i < APP_COUNT; i++) {
+            if (g_windows[i].used && i != APP_SKYAI) { close_app(i); n++; }
+        }
+        char nb[12];
+        char msg[64];
+        fmt_u32(nb, (unsigned)n);
+        kstrcpy(msg, "Closed ");
+        kstrcat(msg, nb);
+        kstrcat(msg, n == 1 ? " window. I'm still here!" : " windows. I'm still here!");
+        ai_reply(msg);
     }
     else if (contains_ci(text, "close")) {
         const char *rest = 0;
@@ -1652,24 +1767,82 @@ static int paint_drawing = 0;
 static int paint_last_valid = 0;
 static int paint_last_x = 0;
 static int paint_last_y = 0;
-/* single-level undo: journal of (offset | old_value << 24) per changed pixel */
+/* multi-level undo/redo: journals of (offset | old_value << 24) per changed
+ * pixel, grouped into strokes by a 0xFFFFFFFF marker (canvas offsets are
+ * < 2^24, so the marker can never be a real entry). */
 #define PAINT_JOURNAL_MAX 8192
+#define PAINT_REDO_MAX 4096
+#define PAINT_MARKER 0xFFFFFFFFu
 static uint32_t paint_journal[PAINT_JOURNAL_MAX];
-static int paint_journal_n = 0;
-static int paint_journal_ok = 0;   /* last stroke fully journalled */
-static int paint_journal_over = 0;
-static void paint_journal_begin(void) { paint_journal_n = 0; paint_journal_over = 0; }
-static void paint_journal_end(void) { paint_journal_ok = paint_journal_n > 0 && !paint_journal_over; }
-static void paint_journal_invalidate(void) { paint_journal_n = 0; paint_journal_ok = 0; paint_journal_over = 0; }
-static void paint_undo(void) {
-    if (!paint_journal_ok || paint_journal_n == 0) { ui_beep(180, 80); return; }
-    for (int i = paint_journal_n - 1; i >= 0; i--) {
-        uint32_t j = paint_journal[i];
-        paint_canvas[j & 0xFFFFFFu] = (uint8_t)(j >> 24);
+static int paint_journal_n = 0;      /* undo stack depth (markers + entries) */
+static uint32_t paint_redo[PAINT_REDO_MAX];
+static int paint_redo_n = 0;
+static int paint_journal_active = 0; /* a stroke is being journalled */
+static int paint_journal_over = 0;   /* current stroke overflowed the journal */
+static int paint_can_undo(void) {
+    return paint_journal_n > 0 && paint_journal[paint_journal_n - 1] != PAINT_MARKER;
+}
+static int paint_can_redo(void) {
+    return paint_redo_n > 0 && paint_redo[paint_redo_n - 1] != PAINT_MARKER;
+}
+static void paint_journal_begin(void) {
+    paint_redo_n = 0;                /* a fresh edit kills the redo stack */
+    paint_journal_over = 0;
+    if (paint_journal_n < PAINT_JOURNAL_MAX) {
+        paint_journal[paint_journal_n++] = PAINT_MARKER;
+        paint_journal_active = 1;
+    } else paint_journal_active = 0;
+}
+static void paint_journal_end(void) {
+    if (!paint_journal_active && !paint_journal_over) return;
+    if (paint_journal_over) {
+        /* drop the partial stroke back to its marker */
+        while (paint_journal_n > 0 && paint_journal[paint_journal_n - 1] != PAINT_MARKER)
+            paint_journal_n--;
+        if (paint_journal_n > 0) paint_journal_n--;   /* pop the marker */
+    } else if (paint_journal_n > 0 && paint_journal[paint_journal_n - 1] == PAINT_MARKER) {
+        paint_journal_n--;           /* empty stroke: pop its marker */
     }
+    paint_journal_active = 0;
+    paint_journal_over = 0;
+}
+static void paint_journal_invalidate(void) {
     paint_journal_n = 0;
-    paint_journal_ok = 0;
+    paint_redo_n = 0;
+    paint_journal_active = 0;
+    paint_journal_over = 0;
+}
+static void paint_undo(void) {
+    if (!paint_can_undo()) { ui_beep(180, 80); return; }
+    int k = 0;
+    while (paint_journal_n - 1 - k >= 0 && paint_journal[paint_journal_n - 1 - k] != PAINT_MARKER) k++;
+    int save_redo = paint_redo_n;
+    if (paint_redo_n + 1 + k <= PAINT_REDO_MAX) paint_redo[paint_redo_n++] = PAINT_MARKER;
+    else { paint_redo_n = 0; save_redo = -1; }   /* stroke too big to redo: drop redo history */
+    for (int i = 0; i < k; i++) {
+        uint32_t j = paint_journal[--paint_journal_n];
+        uint32_t off = j & 0xFFFFFFu;
+        if (save_redo >= 0) paint_redo[paint_redo_n++] = off | ((uint32_t)paint_canvas[off] << 24);
+        paint_canvas[off] = (uint8_t)(j >> 24);
+    }
+    paint_journal_n--;               /* pop the marker */
     ui_beep(660, 60);
+    g_need_render = 1;
+}
+static void paint_redo_fn(void) {
+    if (!paint_can_redo()) { ui_beep(180, 80); return; }
+    int k = 0;
+    while (paint_redo_n - 1 - k >= 0 && paint_redo[paint_redo_n - 1 - k] != PAINT_MARKER) k++;
+    if (paint_journal_n + 1 + k > PAINT_JOURNAL_MAX) { ui_beep(180, 80); return; }
+    paint_journal[paint_journal_n++] = PAINT_MARKER;
+    for (int i = 0; i < k; i++) {
+        uint32_t j = paint_redo[--paint_redo_n];
+        uint32_t off = j & 0xFFFFFFu;
+        paint_journal[paint_journal_n++] = off | ((uint32_t)paint_canvas[off] << 24);
+        paint_canvas[off] = (uint8_t)(j >> 24);
+    }
+    paint_redo_n--;                  /* pop the marker */
+    ui_beep(880, 60);
     g_need_render = 1;
 }
 
@@ -1724,8 +1897,10 @@ static void paint_stamp_canvas(int px, int py) {
                 uint32_t off = (uint32_t)(y * PAINT_W + x);
                 uint8_t oldv = paint_canvas[off];
                 if (oldv != idx) {
-                    if (paint_journal_n < PAINT_JOURNAL_MAX) paint_journal[paint_journal_n++] = off | ((uint32_t)oldv << 24);
-                    else paint_journal_over = 1;
+                    if (paint_journal_active) {
+                        if (paint_journal_n < PAINT_JOURNAL_MAX) paint_journal[paint_journal_n++] = off | ((uint32_t)oldv << 24);
+                        else { paint_journal_active = 0; paint_journal_over = 1; }
+                    }
                     paint_canvas[off] = idx;
                 }
             }
@@ -1891,7 +2066,7 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
         int ubx = cbx - 88;
         fb_fill_rounded_gradient(ubx, cby, 80, 28, 10, COL(255, 255, 255), COL(226, 232, 240));
         fb_fill_rounded(ubx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
-        dtext(ubx + 22, cby + 10, "Undo", paint_journal_ok ? COL(15, 23, 42) : COL(148, 163, 184), 1, cx, cw);
+        dtext(ubx + 22, cby + 10, "Undo", paint_can_undo() ? COL(15, 23, 42) : COL(148, 163, 184), 1, cx, cw);
     }
     fb_fill_rounded_gradient(cbx, cby, 80, 28, 10, COL(251, 113, 133), COL(225, 29, 72));
     fb_fill_rounded(cbx + 4, cby + 3, 72, 8, 4, COL(255, 255, 255));
@@ -1911,6 +2086,14 @@ static void paint_draw(Window *w, int cx, int cy, int cw, int ch) {
             }
         }
     }
+    /* redo button: tools row, right-aligned under Clear */
+    {
+        int rbx = cx + cw - 92, rby = cy + 48;
+        fb_fill_rounded_gradient(rbx, rby, 80, 22, 8, COL(255, 255, 255), COL(226, 232, 240));
+        fb_fill_rounded(rbx + 4, rby + 3, 72, 7, 3, COL(255, 255, 255));
+        dtext(rbx + 22, rby + 6, "Redo", paint_can_redo() ? COL(15, 23, 42) : COL(148, 163, 184), 1, cx, cw);
+    }
+    if (cw > 646) dtext(cx + 396, cy + 55, "R-click: eyedropper", COL(100, 116, 139), 1, cx, cw);
     /* canvas with a soft shadow frame */
     int ox, oy;
     paint_canvas_origin(w, &ox, &oy);
@@ -2021,6 +2204,14 @@ static void paint_click(int mx, int my) {
         int ubx = w->x + 2 + (w->w - 4) - 180, uby = w->y + TITLE_H + 10;
         if (mx >= ubx && mx < ubx + 80 && my >= uby && my < uby + 28) {
             paint_undo();
+            return;
+        }
+    }
+    /* redo button (tools row, under Clear) */
+    {
+        int rbx = w->x + 2 + (w->w - 4) - 92, rby = w->y + TITLE_H + 48;
+        if (mx >= rbx && mx < rbx + 80 && my >= rby && my < rby + 22) {
+            paint_redo_fn();
             return;
         }
     }
@@ -2338,6 +2529,7 @@ static int calc_evaluated = 0;
 static int calc_error = 0;
 static int calc_sci = 0;   /* 0 = standard keypad, 1 = scientific */
 static int calc_deg = 1;   /* 1 = trig in degrees, 0 = radians */
+static double calc_mem = 0.0;
 
 static void calc_reset(void) {
     calc_entry[0] = '0'; calc_entry[1] = '\0';
@@ -2670,7 +2862,7 @@ static void calc_button_rect(int idx, int cx, int cy, int cw, int ch,
     const int pad = 12, gap = 8;
     if (calc_sci) {
         int bw1 = (cw - 2 * pad - 4 * gap) / 5;
-        int bh1 = (ch - 100 - pad - 5 * gap) / 6;
+        int bh1 = (ch - 124 - pad - 5 * gap) / 6;
         if (bh1 < 8) bh1 = 8;
         int r, c, span = 1;
         if (idx < 25) { r = idx / 5; c = idx % 5; }
@@ -2679,14 +2871,14 @@ static void calc_button_rect(int idx, int cx, int cy, int cw, int ch,
         else if (idx == 27) { r = 5; c = 3; }
         else { r = 5; c = 4; }
         *bx = cx + pad + c * (bw1 + gap);
-        *by = cy + 100 + r * (bh1 + gap);
+        *by = cy + 124 + r * (bh1 + gap);
         *bw = span * bw1 + (span - 1) * gap;
         *bh = bh1;
         return;
     }
     int bw1 = (cw - 2 * pad - 3 * gap) / 4;
-    int top = cy + 100;                       /* display 88 + margin */
-    int bh1 = (ch - 100 - pad - 4 * gap) / 5;
+    int top = cy + 124;                       /* display 88 + memory strip */
+    int bh1 = (ch - 124 - pad - 4 * gap) / 5;
     if (bh1 < 8) bh1 = 8;
     int r, c, span;
     if (idx < 4) { r = 0; c = idx; span = 1; }
@@ -2715,6 +2907,7 @@ static void calc_draw(Window *w, int cx, int cy, int cw, int ch) {
         fb_fill_rounded(cx + 72, cy + 8, 52, 20, 10, calc_deg ? COL(51, 65, 85) : g_accent);
         fb_draw_text(cx + 72 + (52 - fb_text_width(dt, 1)) / 2, cy + 14, dt, COL(255, 255, 255), 1);
     }
+    if (calc_mem != 0.0) fb_draw_text(cx + 134, cy + 14, "M", COL(148, 163, 184), 1);
     if (calc_expr[0]) {
         int ew = fb_text_width(calc_expr, 1);
         fb_draw_text(cx + cw - 14 - ew, cy + 9, calc_expr, COL(148, 163, 184), 1);
@@ -2724,6 +2917,18 @@ static void calc_draw(Window *w, int cx, int cy, int cw, int ch) {
         uint32_t col = calc_error ? COL(251, 113, 133) : COL(248, 250, 252);
         int tw = fb_text_width(calc_entry, scale);
         fb_draw_text(cx + cw - 14 - tw, cy + 88 - 16 * scale - 9, calc_entry, col, scale);
+    }
+    /* memory strip: MC MR MS M+ M- */
+    {
+        static const char *MLAB[5] = { "MC", "MR", "MS", "M+", "M-" };
+        int mbw = (cw - 24 - 4 * 8) / 5;
+        for (int i = 0; i < 5; i++) {
+            int mbx = cx + 12 + i * (mbw + 8);
+            int dim = (i <= 1 && calc_mem == 0.0);
+            fb_fill_rounded(mbx, cy + 94, mbw, 24, 8, dim ? COL(226, 232, 240) : COL(30, 41, 59));
+            fb_draw_text(mbx + (mbw - fb_text_width(MLAB[i], 1)) / 2, cy + 99, MLAB[i],
+                         dim ? COL(148, 163, 184) : COL(226, 232, 240), 1);
+        }
     }
     int nbtn = calc_sci ? 29 : 19;
     for (int i = 0; i < nbtn; i++) {
@@ -2758,6 +2963,22 @@ static void calc_click(int mx, int my) {
         calc_deg = !calc_deg;
         g_need_render = 1;
         return;
+    }
+    {
+        int mbw = (cw - 24 - 4 * 8) / 5;
+        for (int i = 0; i < 5; i++) {
+            int mbx = cx + 12 + i * (mbw + 8);
+            if (point_in(mx, my, mbx, cy + 94, mbw, 24)) {
+                double cur = calc_parse(calc_entry);
+                if (i == 0) calc_mem = 0.0;
+                else if (i == 1) calc_insert_value(calc_mem, "MR");
+                else if (i == 2) calc_mem = cur;
+                else if (i == 3) calc_mem += cur;
+                else calc_mem -= cur;
+                g_need_render = 1;
+                return;
+            }
+        }
     }
     int nbtn = calc_sci ? 29 : 19;
     for (int i = 0; i < nbtn; i++) {
@@ -4535,7 +4756,7 @@ static void win_min_size(int t, int *mw, int *mh) {
         case APP_CLOCK:   *mw = 380; *mh = 380; break;
         case APP_STORE:   *mw = 500; *mh = 380; break;
         case APP_TERMINAL:*mw = 320; *mh = 220; break;
-        case APP_FILES:   *mw = 470; *mh = 300; break;
+        case APP_FILES:   *mw = 470; *mh = 322; break;
         default: break;
     }
 }
@@ -4724,6 +4945,18 @@ static void handle_mouse_right(int mx, int my) {
             return;
         }
         if (t == APP_MINES) mines_flag_click(mx, my);
+        if (t == APP_PAINT && !paint_drawing && !paint_shape_active) {
+            int ox, oy;
+            paint_canvas_origin(w, &ox, &oy);
+            int px = mx - ox, py = my - oy;
+            if (px >= 0 && px < PAINT_W && py >= 0 && py < PAINT_H) {
+                uint8_t idx = paint_canvas[py * PAINT_W + px];
+                paint_color = paint_index_color(idx);
+                paint_selected = idx > 0 ? idx - 1 : -1;
+                ui_beep(1200, 40);
+                g_need_render = 1;
+            }
+        }
         return;
     }
     if (my >= g_fh - TASKBAR_H) return;
@@ -4741,6 +4974,7 @@ static void dispatch_key(int c) {
         if (ctx_open) { ctx_open = 0; g_need_render = 1; }
         if (wm_open) { wm_open = 0; g_need_render = 1; }
         if (files_name_active) { files_name_active = 0; g_need_render = 1; }
+        if (files_filter_active) { files_filter_active = 0; g_need_render = 1; }
         if (notes_find_active) { notes_find_active = 0; g_need_render = 1; }
         return;
     }
@@ -4778,10 +5012,17 @@ static void dispatch_key(int c) {
                 }
             }
             g_need_render = 1;
-        } else if (ft2 == APP_FILES && files_name_active && c == KEY_CTRL_V) {
+        } else if (ft2 == APP_FILES && (files_name_active || files_filter_active) && c == KEY_CTRL_V) {
             for (int i = 0; i < clipboard_len; i++) {
                 char ch = clipboard_buf[i];
-                if (ch >= 32 && ch < 127) files_name_push(ch);
+                if (ch < 32 || ch >= 127) continue;
+                if (files_filter_active && !files_name_active) {
+                    if (files_filter_len < 31) {
+                        files_filter[files_filter_len++] = ch;
+                        files_filter[files_filter_len] = '\0';
+                        files_sel = -1;
+                    }
+                } else files_name_push(ch);
             }
             g_need_render = 1;
         }
@@ -4794,6 +5035,10 @@ static void dispatch_key(int c) {
     }
     if (c == KEY_CTRL_Z && !g_start_open && focused_type() == APP_PAINT) {
         paint_undo();
+        return;
+    }
+    if (c == KEY_CTRL_Y && !g_start_open && focused_type() == APP_PAINT) {
+        paint_redo_fn();
         return;
     }
     if ((c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT) && !g_start_open) {
@@ -4839,7 +5084,7 @@ static void dispatch_key(int c) {
     else if (t == APP_CALC) { calc_key((char)c); g_need_render = 1; }
     else if (t == APP_NOTES) { if (notes_find_active) notes_find_key(c); else notes_key(c); g_need_render = 1; }
     else if (t == APP_CLOCK) { clock_key(c); g_need_render = 1; }
-    else if (t == APP_FILES && files_name_active) { files_input_key(c); g_need_render = 1; }
+    else if (t == APP_FILES && (files_name_active || files_filter_active)) { files_input_key(c); g_need_render = 1; }
     /* other apps: keyboard reserved (paint/monitor/settings/about) */
 }
 
