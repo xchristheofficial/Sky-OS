@@ -259,8 +259,40 @@ static void remove_from_z(int type) {
     }
 }
 
+/* window open/close fade animation state */
+static int win_anim_type = -1;
+static uint32_t win_anim_start = 0;
+static int win_anim_mode = 0; /* 0=none, 1=open fade-in, 2=close fade-out */
+
+static void close_app_now(int type) {
+    Window *w = &g_windows[type];
+    w->used = 0;
+    w->minimized = 0;
+    w->maximized = 0;
+    remove_from_z(type);
+    g_need_render = 1;
+}
+
+static void anim_finish(void) {
+    if (win_anim_mode == 2 && win_anim_type >= 0) close_app_now(win_anim_type);
+    win_anim_mode = 0;
+    win_anim_type = -1;
+}
+
+static void close_app(int type) {
+    if (!g_windows[type].used) return;
+    if (win_anim_mode) anim_finish();
+    if (!g_windows[type].used) return;
+    /* fade out over 180ms, then really close (see anim_finish) */
+    win_anim_mode = 2;
+    win_anim_type = type;
+    win_anim_start = timer_uptime_ms();
+    g_need_render = 1;
+}
+
 static void launch_app(int type) {
     Window *w = &g_windows[type];
+    int fresh = !w->used;
     if (!w->used) {
         w->type = type;
         w->used = 1;
@@ -272,18 +304,14 @@ static void launch_app(int type) {
         w->minimized = 0;
     }
     bring_to_front(type);
+    if (fresh) {
+        if (win_anim_mode) anim_finish();
+        win_anim_mode = 1;
+        win_anim_type = type;
+        win_anim_start = timer_uptime_ms();
+    }
     g_need_render = 1;
 }
-
-static void close_app(int type) {
-    Window *w = &g_windows[type];
-    w->used = 0;
-    w->minimized = 0;
-    w->maximized = 0;
-    remove_from_z(type);
-    g_need_render = 1;
-}
-
 
 /* Layered soft drop shadow: three offset rounded panels whose
  * alphas compound into a gentle falloff. */
@@ -1654,6 +1682,27 @@ static void draw_taskbar(void) {
     draw_clock_region();
 }
 
+static char menu_query[24];
+static int menu_query_len = 0;
+
+/* case-insensitive substring match of the typed query against an app name */
+static int app_matches_query(int i) {
+    if (menu_query_len == 0) return 1;
+    const char *n = APPS[i].name;
+    for (int s = 0; n[s]; s++) {
+        int ok = 1;
+        for (int q = 0; q < menu_query_len; q++) {
+            char a = n[s + q], b = menu_query[q];
+            if (!a) { ok = 0; break; }
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) { ok = 0; break; }
+        }
+        if (ok) return 1;
+    }
+    return 0;
+}
+
 static void start_menu_rect(int *x, int *y, int *w, int *h) {
     *w = 288;
     *h = 340;
@@ -1671,10 +1720,23 @@ static void draw_start_menu(void) {
     draw_sparkle(x + 34, y + 30, 12, g_accent);
     draw_sparkle(x + 34, y + 30, 6, COL(255, 255, 255));
     dtext(x + 54, y + 20, "Sky OS apps", COL(255, 255, 255), 1, x, w);
-    dtext(x + 54, y + 34, "Tap a tile or ask Sky AI", COL(148, 163, 184), 1, x, w);
+    if (menu_query_len == 0) {
+        dtext(x + 54, y + 34, "Tap a tile or type to search", COL(148, 163, 184), 1, x, w);
+    } else {
+        char qline[32];
+        qline[0] = '>';
+        qline[1] = ' ';
+        int qi = 2;
+        for (int i = 0; menu_query[i] && qi < 30; i++) qline[qi++] = menu_query[i];
+        qline[qi] = '\0';
+        dtext(x + 54, y + 34, qline, g_accent, 1, x, w);
+    }
     fb_fill_rect(x + 16, y + 50, w - 32, 1, COL(51, 65, 85));
     int iy = y + 56;
+    int shown = 0;
     for (int i = 0; i < APP_COUNT; i++) {
+        if (!app_matches_query(i)) continue;
+        shown++;
         if (i == hover_menu_row)
             fb_blend_rounded(x + 8, iy, w - 16, 34, 9, COL(30, 41, 59), 170);
         if (i == focused_type() && g_windows[i].used)
@@ -1684,6 +1746,8 @@ static void draw_start_menu(void) {
         dtext(x + 50, iy + 19, APPS[i].desc, COL(148, 163, 184), 1, x, w);
         iy += 36;
     }
+    if (shown == 0)
+        draw_text_centered(x + w / 2, y + 84, "No apps match", COL(100, 116, 139), 1);
     fb_fill_rect(x + 16, y + h - 28, w - 28, 1, COL(51, 65, 85));
     draw_sparkle(x + 24, y + h - 14, 5, g_accent);
     dtext(x + 36, y + h - 20, "Sky OS 1.0", COL(100, 116, 139), 1, x, w);
@@ -1756,6 +1820,15 @@ static void render_scene(void) {
         Window *w = &g_windows[g_zorder[i]];
         if (w->used && !w->minimized) draw_window(w);
     }
+    /* open/close fade overlay for the animating window */
+    if (win_anim_mode && win_anim_type >= 0 && g_windows[win_anim_type].used) {
+        Window *aw = &g_windows[win_anim_type];
+        uint32_t el = timer_uptime_ms() - win_anim_start;
+        int alpha = 0;
+        if (win_anim_mode == 1) alpha = el >= 260 ? 0 : 170 - (170 * (int)el) / 260;
+        else alpha = el >= 180 ? 190 : (190 * (int)el) / 180;
+        if (alpha > 0) fb_blend_rounded(aw->x, aw->y, aw->w, aw->h, 12, COL(2, 6, 23), alpha);
+    }
     if (g_start_open) draw_start_menu();
     draw_taskbar();
 }
@@ -1791,6 +1864,7 @@ static void handle_mouse_press(int mx, int my) {
         if (point_in(mx, my, x, y, w, h)) {
             int iy = y + 56;
             for (int i = 0; i < APP_COUNT; i++) {
+                if (!app_matches_query(i)) continue;
                 if (point_in(mx, my, x + 8, iy, w - 16, 34)) {
                     launch_app(i);
                     g_start_open = 0;
@@ -1892,6 +1966,32 @@ static void dispatch_key(int c) {
     else if (c == KEY_BACKSPACE) c = '\b';
     else if (c <= 0) return;
 
+    /* start-menu search captures the keyboard while open */
+    if (g_start_open) {
+        if (c == '\n') {
+            for (int i = 0; i < APP_COUNT; i++) {
+                if (app_matches_query(i)) {
+                    launch_app(i);
+                    g_start_open = 0;
+                    menu_query_len = 0;
+                    menu_query[0] = '\0';
+                    g_need_render = 1;
+                    break;
+                }
+            }
+        } else if (c == '\b') {
+            if (menu_query_len > 0) menu_query[--menu_query_len] = '\0';
+            g_need_render = 1;
+        } else if (c >= 32 && c < 127) {
+            if (menu_query_len < 23) {
+                menu_query[menu_query_len++] = (char)c;
+                menu_query[menu_query_len] = '\0';
+            }
+            g_need_render = 1;
+        }
+        return;
+    }
+
     int t = focused_type();
     if (t == APP_TERMINAL) term_feed_char(c, 0);
     else if (t == APP_SKYAI) ai_feed_char(c);
@@ -1964,6 +2064,96 @@ static void render_splash(int prog_per_mille) {
 }
 
 /* ── main entry ── */
+/* ── login greeter ── */
+static void render_login(const char *pw, int pw_len) {
+    (void)pw;
+    draw_wallpaper();
+    fb_blend_rect(0, 0, g_fw, g_fh, COL(2, 6, 23), 56);
+    int cx = g_fw / 2, cy = g_fh / 2;
+    fb_blend_circle_soft(cx, cy - 150, 72, g_accent, 46);
+    draw_sparkle(cx, cy - 150, 30, COL(255, 255, 255));
+    draw_sparkle(cx, cy - 150, 17, g_accent);
+    char tb[16], db[16];
+    clock_string(tb, 0);
+    clock_string(db, 1);
+    char dline[32];
+    int di = 0;
+    for (int i = 0; i < 10; i++) dline[di++] = db[i];
+    dline[di++] = ' ';
+    dline[di++] = ' ';
+    sky_time_t tt;
+    rtc_now(&tt);
+    int wd = ((days_from_civil(tt.year, tt.month, tt.day) % 7) + 7 + 4) % 7;
+    static const char *WD[7] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+    for (int i = 0; WD[wd][i]; i++) dline[di++] = WD[wd][i];
+    dline[di] = '\0';
+    draw_text_centered_shadow(cx, cy - 88, tb, COL(255, 255, 255), 4);
+    draw_text_centered_tracked(cx, cy - 48, dline, COL(203, 213, 225), 1, 1);
+    /* avatar + user name */
+    fb_fill_circle(cx, cy + 2, 27, g_accent);
+    draw_sparkle(cx, cy + 2, 14, COL(255, 255, 255));
+    draw_text_centered_shadow(cx, cy + 38, "sky", COL(255, 255, 255), 2);
+    /* password pill with dot feedback */
+    int pw_w = 280, pw_x = cx - pw_w / 2, pw_y = cy + 76;
+    fb_blend_rounded(pw_x, pw_y, pw_w, 34, 17, COL(2, 6, 23), 150);
+    fb_fill_rounded(pw_x, pw_y, pw_w, 2, 1, g_accent);
+    if (pw_len == 0) {
+        draw_text_centered(cx, pw_y + 13, "Password (anything works)", COL(148, 163, 184), 1);
+    } else {
+        int dots = pw_len < 17 ? pw_len : 17;
+        for (int i = 0; i < dots; i++)
+            fb_fill_circle(pw_x + 26 + i * 14, pw_y + 17, 4, COL(255, 255, 255));
+    }
+    draw_text_centered(cx, pw_y + 46, "Press ENTER or click to sign in", COL(148, 163, 184), 1);
+    fb_draw_text(18, g_fh - TASKBAR_H - 22, "Sky OS 1.0 Aurora", COL(148, 163, 184), 1);
+    draw_sparkle(g_fw - 28, g_fh - TASKBAR_H - 18, 7, g_accent);
+}
+
+static void login_run(void) {
+    char pw[33];
+    int pw_len = 0;
+    int prev_b = 0;
+    pw[0] = '\0';
+    cursor_shown = 0;
+    render_login(pw, pw_len);
+    uint32_t last_sec = timer_uptime_s();
+    for (;;) {
+        timer_poll();
+        restore_cursor();
+        mouse_poll();
+        int mx, my, mb;
+        mouse_get_state(&mx, &my, &mb);
+        if ((mb & MOUSE_LEFT) && !(prev_b & MOUSE_LEFT)) break; /* click anywhere signs in */
+        prev_b = mb;
+        int done = 0;
+        for (int guard = 0; guard < 16; guard++) {
+            int kb = keyboard_getc();
+            if (kb == 0) break;
+            if (kb == KEY_ENTER || kb == '\n' || kb == '\r') { done = 1; break; }
+            if (kb == KEY_BACKSPACE || kb == '\b') {
+                if (pw_len > 0) pw[--pw_len] = '\0';
+                render_login(pw, pw_len);
+            } else if (kb >= 32 && kb < 127 && pw_len < 32) {
+                pw[pw_len++] = (char)kb;
+                pw[pw_len] = '\0';
+                render_login(pw, pw_len);
+            }
+        }
+        if (done) break;
+        for (int guard = 0; guard < 64; guard++) {
+            int sc = serial_getc();
+            if (sc < 0) break;
+            if (sc == '\n' || sc == '\r') done = 1;
+        }
+        if (done) break;
+        uint32_t sec = timer_uptime_s();
+        if (sec != last_sec) { last_sec = sec; render_login(pw, pw_len); }
+        save_and_draw_cursor(mx, my);
+        __asm__ volatile ("pause");
+    }
+    restore_cursor();
+}
+
 void gui_run(void) {
     const framebuffer_t *fb = fb_info();
     g_fw = fb->width;
@@ -1990,6 +2180,8 @@ void gui_run(void) {
         }
         __asm__ volatile ("pause");
     }
+
+    login_run();
 
     term_init();
     ai_init();
@@ -2030,6 +2222,11 @@ void gui_run(void) {
             }
             cpu_activity = 1;
         } else {
+            /* dropping a drag at the very top edge maximizes the window */
+            if (drag_type >= 0 && my <= 3 && !g_windows[drag_type].maximized) {
+                toggle_maximize(&g_windows[drag_type]);
+                g_need_render = 1;
+            }
             drag_type = -1;
             paint_drawing = 0;
             paint_last_valid = 0;
@@ -2038,12 +2235,19 @@ void gui_run(void) {
         prev_x = mx; prev_y = my; prev_b = mb;
         /* hover tracking: repaint only when the hovered target changes */
         {
+            static int menu_was_open = 0;
+            if (g_start_open && !menu_was_open) { menu_query_len = 0; menu_query[0] = '\0'; }
+            menu_was_open = g_start_open;
             int nh_icon = -1, nh_row = -1;
             if (g_start_open) {
                 int smx, smy, smw, smh;
                 start_menu_rect(&smx, &smy, &smw, &smh);
-                for (int i = 0; i < APP_COUNT; i++)
-                    if (point_in(mx, my, smx + 8, smy + 56 + i * 36, smw - 16, 34)) nh_row = i;
+                int packed = 0;
+                for (int i = 0; i < APP_COUNT; i++) {
+                    if (!app_matches_query(i)) continue;
+                    if (point_in(mx, my, smx + 8, smy + 56 + packed * 36, smw - 16, 34)) nh_row = i;
+                    packed++;
+                }
             } else {
                 for (int i = 0; i < APP_COUNT; i++) {
                     int hx, hy;
@@ -2097,9 +2301,17 @@ void gui_run(void) {
             }
         }
 
+        /* window fade animation tick */
+        if (win_anim_mode) {
+            uint32_t el = now - win_anim_start;
+            uint32_t dur = win_anim_mode == 1 ? 260u : 180u;
+            if (el >= dur) anim_finish();
+            g_need_render = 1;
+        }
         /* coalesce render requests: at most one full scene per 150ms of
-         * guest time, so a burst of keystrokes batches into one repaint */
-        if (g_need_render && now - last_render >= 150) {
+         * guest time (30ms while a window animation runs), so a burst
+         * of keystrokes batches into one repaint */
+        if (g_need_render && now - last_render >= (win_anim_mode ? 30u : 150u)) {
             last_render = now;
             render_scene();
             g_need_render = 0;
