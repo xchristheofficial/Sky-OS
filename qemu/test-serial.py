@@ -149,6 +149,7 @@ def probe_term_input():
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.settimeout(2)
         mon.connect(str(MON_SOCK))
+        _drain_prompt(mon)
         dump = _monitor_cmd(mon, f"xp /96bx 0x{addr:x}".encode())
         mon.close()
         return dump
@@ -161,6 +162,24 @@ def annotate(title, payload_bytes):
         return
     enc = base64.b64encode(payload_bytes).decode()
     print(f"::error title={title}::{enc}")
+
+
+def _drain_prompt(mon):
+    """Consume the monitor banner + first prompt so the next command's
+    output cannot be mistaken for the greeting."""
+    out = bytearray()
+    end = time.time() + 3
+    while time.time() < end:
+        try:
+            chunk = mon.recv(65536)
+        except (socket.timeout, OSError):
+            break
+        if not chunk:
+            break
+        out += chunk
+        if out.rstrip().endswith(b"(qemu)"):
+            break
+    return bytes(out)
 
 
 def _monitor_cmd(mon, cmd):
@@ -196,6 +215,7 @@ def probe_guest():
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.settimeout(2)
         mon.connect(str(MON_SOCK))
+        _drain_prompt(mon)
         mon_out += _monitor_cmd(mon, b"info status")
         mon_out += _monitor_cmd(mon, b"info registers")
         vga_file = ROOT / "build" / "qemu-vga.bin"
@@ -216,6 +236,7 @@ def probe_guest():
             mon2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             mon2.settimeout(2)
             mon2.connect(str(MON_SOCK))
+            _drain_prompt(mon2)
             for addr, off in regions:
                 dump = _monitor_cmd(mon2, f"xp /48bx 0x{addr:x}".encode())
                 mon_out += dump
