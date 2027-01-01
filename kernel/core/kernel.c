@@ -51,8 +51,43 @@ static void boot_log(void) {
     kprint("[     shell   ] Sky Shell ready - type `help`\n");
 }
 
+/* ── Minimal IDT ────────────────────────────────────────────────
+ * The kernel is fully polled (PIT counter reads, PS/2 status polls),
+ * but kernel_main ends its boot log with sti(). Without an IDT the
+ * first timer IRQ vectors through whatever the BIOS left behind —
+ * in protected mode the real-mode IVT reinterpreted as gates is
+ * garbage, so the CPU double-faults into a triple-fault reboot
+ * loop on real hardware/QEMU (SeaBIOS leaves IRQ0 unmasked).
+ * Install a flat IDT whose every vector lands on a bare iret, and
+ * mask both PICs so no IRQ is delivered at all: NMIs/exceptions
+ * get a seatbelt instead of a reset loop, and sti() is safe. */
+__asm__(
+    ".text\n"
+    ".globl sky_default_isr\n"
+    "sky_default_isr:\n"
+    "    iret\n");
+extern void sky_default_isr(void);
+
+static uint64_t g_idt[256];
+
+static void install_idt(void) {
+    uint32_t handler = (uint32_t)(uintptr_t)&sky_default_isr;
+    for (int i = 0; i < 256; i++) {
+        g_idt[i] = (uint64_t)(handler & 0xFFFFu)
+                 | ((uint64_t)0x08 << 16)   /* flat code selector (stage-1 GDT) */
+                 | ((uint64_t)0x8E << 40)   /* present, ring 0, 32-bit int gate */
+                 | ((uint64_t)(handler >> 16) << 48);
+    }
+    struct { uint16_t limit; uint32_t base; } __attribute__((packed)) idtr = {
+        (uint16_t)(sizeof(g_idt) - 1), (uint32_t)(uintptr_t)g_idt };
+    __asm__ volatile ("lidt %0" : : "m"(idtr));
+    outb(0x21, 0xFF);   /* mask every master-PIC line */
+    outb(0xA1, 0xFF);   /* mask every slave-PIC line */
+}
+
 void kernel_main(void) {
     cli();
+    install_idt();
 
     /* Console first: everything after this can log to screen+serial. */
     serial_init();
