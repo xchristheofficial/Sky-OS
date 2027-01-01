@@ -188,8 +188,9 @@ def probe_guest():
             for addr, off in regions:
                 dump = _monitor_cmd(mon2, f"xp /48bx 0x{addr:x}".encode())
                 mon_out += dump
-                got = bytes(int(h, 16) for h in
-                            re.findall(r"0x([0-9a-fA-F]{2})\b", dump.decode("utf-8", "replace")))
+                got = bytes(int(h, 16) for ln in dump.decode("utf-8", "replace").splitlines()
+                            if ": 0x" in ln
+                            for h in re.findall(r"0x([0-9a-fA-F]{2})\b", ln))
                 parts.append(f"@{off:#x}:{'OK' if got == expect[off:off+48] else 'DIFF guest=' + got[:8].hex() + ' build=' + expect[off:off+8].hex()}")
             mon2.close()
             load_report = " ".join(parts)
@@ -326,7 +327,8 @@ def main():
         annotate("QemuDebugHeadB64", DEBUG_LOG.read_bytes()[:3000] if DEBUG_LOG.exists() else b"")
         if DEBUG_LOG.exists():
             dbg = DEBUG_LOG.read_bytes().decode("utf-8", "replace").splitlines()
-            exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln][:20]
+            exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln
+                   or "v=0d" in ln][:24]
             annotate("QemuExceptionsB64", "\n".join(exc).encode())
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
