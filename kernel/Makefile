@@ -21,6 +21,7 @@ IMAGE   := $(BUILD)/sky.img
 
 CFLAGS := -m32 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic \
           -fno-pie -nostdlib -nostartfiles -std=gnu11 -O2 -Wall -Wextra \
+          -mfpmath=387 -mno-sse -mno-sse2 \
           -Iinclude -Ikernel/include -I../kernel/include
 ASFLAGS := -m32
 
