@@ -236,6 +236,8 @@ static int g_blink = 1;
 
 static void app_content_draw(Window *w, int cx, int cy, int cw, int ch);
 static void launch_app(int type);
+static void ui_beep(uint32_t freq, int ms);
+static int point_in(int mx, int my, int x, int y, int w, int h);
 
 static int focused_type(void) {
     for (int i = g_zcount - 1; i >= 0; i--) {
@@ -313,6 +315,7 @@ static void launch_app(int type) {
     }
     bring_to_front(type);
     if (fresh) {
+        ui_beep(880, 45);
         if (win_anim_mode) anim_finish();
         win_anim_mode = 1;
         win_anim_type = type;
@@ -764,6 +767,110 @@ static char files_dir[32] = "";
 static int files_depth = 0;
 static int files_row_y[24], files_row_h[24], files_row_idx[24], files_row_count = 0;
 
+/* user-created entries overlaid on the static demo tree */
+typedef struct { char dir[24]; char name[24]; int folder; int used; } UEntry;
+static UEntry files_user[24];
+static FEntry files_view[40];
+static int files_sel = -1;
+static int files_name_active = 0, files_name_is_folder = 1, files_name_rename = 0;
+static char files_name_buf[24];
+static int files_name_len = 0;
+static int files_name_target = -1;
+
+static const FEntry *files_entries(int *out_n);
+
+static int files_build_view(void) {
+    int n = 0;
+    const FEntry *base = files_entries(&n);
+    int m = 0;
+    for (int i = 0; i < n && m < 40; i++) files_view[m++] = base[i];
+    const char *key = files_depth ? files_dir : "";
+    for (int i = 0; i < 24 && m < 40; i++) {
+        if (files_user[i].used && kstrcmp(files_user[i].dir, key) == 0) {
+            files_view[m].name = files_user[i].name;
+            files_view[m].folder = files_user[i].folder;
+            m++;
+        }
+    }
+    return m;
+}
+static int files_user_at(int view_idx) {
+    int n = 0;
+    (void)files_entries(&n);
+    if (view_idx < n) return -1;
+    int k = view_idx - n;
+    const char *key = files_depth ? files_dir : "";
+    for (int i = 0; i < 24; i++) {
+        if (!files_user[i].used || kstrcmp(files_user[i].dir, key) != 0) continue;
+        if (k == 0) return i;
+        k--;
+    }
+    return -1;
+}
+static void files_btn_rects(int cx, int cw, int *x1, int *x2, int *x3, int *x4) {
+    *x4 = cx + cw - 12 - 66;
+    *x3 = *x4 - 6 - 68;
+    *x2 = *x3 - 6 - 76;
+    *x1 = *x2 - 6 - 88;
+}
+static void files_name_push(char ch) {
+    if (ch == '/') return;
+    if (files_name_len < 23) {
+        files_name_buf[files_name_len++] = ch;
+        files_name_buf[files_name_len] = '\0';
+    }
+}
+static void files_begin_input(int is_folder, int is_rename) {
+    if (is_rename) {
+        int u = files_sel >= 0 ? files_user_at(files_sel) : -1;
+        if (u < 0) return;
+        files_name_target = u;
+        kstrcpy(files_name_buf, files_user[u].name);
+    } else {
+        files_name_target = -1;
+        files_name_buf[0] = '\0';
+    }
+    files_name_len = (int)kstrlen(files_name_buf);
+    files_name_is_folder = is_folder;
+    files_name_rename = is_rename;
+    files_name_active = 1;
+}
+static void files_input_commit(void) {
+    files_name_active = 0;
+    if (files_name_len == 0) return;
+    if (kstrcmp(files_name_buf, "..") == 0 || kstrcmp(files_name_buf, ".") == 0) return;
+    int n = files_build_view();
+    for (int i = 0; i < n; i++) {
+        if (files_name_rename && files_user_at(i) == files_name_target) continue;
+        if (kstrcmp(files_view[i].name, files_name_buf) == 0) return;
+    }
+    if (files_name_rename) {
+        if (files_name_target >= 0) kstrcpy(files_user[files_name_target].name, files_name_buf);
+        return;
+    }
+    for (int i = 0; i < 24; i++) {
+        if (!files_user[i].used) {
+            kstrcpy(files_user[i].dir, files_depth ? files_dir : "");
+            kstrcpy(files_user[i].name, files_name_buf);
+            files_user[i].folder = files_name_is_folder;
+            files_user[i].used = 1;
+            files_sel = -1;
+            int m = files_build_view();
+            for (int j = 0; j < m; j++)
+                if (files_user_at(j) == i) { files_sel = j; break; }
+            return;
+        }
+    }
+}
+static void files_input_key(int c) {
+    if (c == '\n') { files_input_commit(); return; }
+    if (c == '\b') {
+        if (files_name_len > 0) files_name_buf[--files_name_len] = '\0';
+        return;
+    }
+    if (c >= 32 && c < 127) files_name_push((char)c);
+}
+
 static const FEntry *files_entries(int *out_n) {
     const FEntry *e = FILES_GENERIC;
     int n = 6;
@@ -794,22 +901,43 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
     } else {
         dtext(cx + 12, cy + 12, "Sky OS", COL(15, 23, 42), 1, cx, cw);
     }
-    dtext(cx + cw - 62, cy + 12, "SkyFS", COL(100, 116, 139), 1, cx, cw);
+    {
+        int bx1, bx2, bx3, bx4;
+        files_btn_rects(cx, cw, &bx1, &bx2, &bx3, &bx4);
+        static const char *BLAB[4] = { "New Folder", "New File", "Rename", "Delete" };
+        static const int BWS[4] = { 88, 76, 68, 66 };
+        int bxs[4];
+        bxs[0] = bx1; bxs[1] = bx2; bxs[2] = bx3; bxs[3] = bx4;
+        int uidx = files_sel >= 0 ? files_user_at(files_sel) : -1;
+        for (int i = 0; i < 4; i++) {
+            int enabled = (i < 2) || (uidx >= 0);
+            int active = files_name_active &&
+                         ((i == 0 && !files_name_rename && files_name_is_folder) ||
+                          (i == 1 && !files_name_rename && !files_name_is_folder) ||
+                          (i == 2 && files_name_rename));
+            uint32_t bg = active ? g_accent : (enabled ? COL(255, 255, 255) : COL(226, 232, 240));
+            uint32_t fg = active ? COL(255, 255, 255)
+                                 : (enabled ? (i == 3 ? COL(185, 28, 28) : COL(51, 65, 85))
+                                            : COL(148, 163, 184));
+            fb_fill_rounded(bxs[i], cy + 6, BWS[i], 22, 7, bg);
+            fb_draw_text(bxs[i] + (BWS[i] - fb_text_width(BLAB[i], 1)) / 2, cy + 12, BLAB[i], fg, 1);
+        }
+    }
 
-    int n = 0;
-    const FEntry *entries = files_entries(&n);
+    int n = files_build_view();
+    const FEntry *entries = files_view;
     int first = files_depth > 0 ? -1 : 0; /* -1 = ".." parent row */
     files_row_count = 0;
     int y = cy + 44;
     for (int idx = first; idx < n; idx++) {
-        if (y + 30 > cy + ch - 6) break;
+        if (y + 30 > cy + ch - 34) break;
         int is_parent = idx < 0;
         const char *name = is_parent ? ".." : entries[idx].name;
         int folder = is_parent ? 1 : entries[idx].folder;
         /* row card: white on even rows, faint slate on odd */
         int card_y = y + 3;
         fb_fill_rounded(cx + 8, card_y, cw - 16, 24, 8,
-                        (files_row_count % 2) == 0 ? COL(255, 255, 255) : COL(241, 245, 249));
+                        idx >= 0 && idx == files_sel ? COL(191, 219, 254) : ((files_row_count % 2) == 0 ? COL(255, 255, 255) : COL(241, 245, 249)));
         fb_fill_rect(cx + 16, card_y + 23, cw - 32, 1, COL(226, 232, 240));
         if (folder) {
             /* folder glyph: amber tab + gradient body */
@@ -824,7 +952,7 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
             fb_fill_rect(cx + 20, card_y + 11, 10, 2, COL(148, 163, 184));
             fb_fill_rect(cx + 20, card_y + 15, 7, 2, COL(148, 163, 184));
         }
-        dtext(cx + 46, card_y + 8, name, COL(15, 23, 42), 1, cx, cw);
+        dtext(cx + 46, card_y + 8, name, idx >= 0 && idx == files_sel ? COL(30, 64, 175) : COL(15, 23, 42), 1, cx, cw);
         /* kind pill, right-aligned */
         const char *kind = folder ? "Folder" : "File";
         int kw = fb_text_width(kind, 1);
@@ -840,32 +968,79 @@ static void files_draw(Window *w, int cx, int cy, int cw, int ch) {
         }
         y += 30;
     }
+    /* status / name-input strip */
+    {
+        int sy2 = cy + ch - 28;
+        fb_fill_rounded(cx + 6, sy2, cw - 12, 22, 8, COL(241, 245, 249));
+        fb_fill_rect(cx + 10, sy2, cw - 20, 1, COL(203, 213, 225));
+        if (files_name_active) {
+            const char *lab = files_name_rename ? "Rename to:"
+                              : (files_name_is_folder ? "New folder:" : "New file:");
+            dtext(cx + 14, sy2 + 6, lab, COL(71, 85, 105), 1, cx, cw);
+            int txp = cx + 14 + fb_text_width(lab, 1) + 8;
+            dtext(txp, sy2 + 6, files_name_buf, COL(15, 23, 42), 1, cx, cw);
+            fb_fill_rect(txp + fb_text_width(files_name_buf, 1) + 2, sy2 + 5, 8, 12, g_accent);
+        } else {
+            char stb[64];
+            char nb2[12];
+            kstrcpy(stb, "Sky OS");
+            if (files_depth > 0) { kstrcat(stb, " / "); kstrcat(stb, files_dir); }
+            kstrcat(stb, "  -  ");
+            fmt_u32(nb2, (unsigned)n);
+            kstrcat(stb, nb2);
+            kstrcat(stb, n == 1 ? " item" : " items");
+            dtext(cx + 14, sy2 + 6, stb, COL(100, 116, 139), 1, cx, cw);
+            if (files_sel >= 0 && files_user_at(files_sel) >= 0)
+                dtext(cx + cw - 14 - fb_text_width("your file", 1), sy2 + 6,
+                      "your file", COL(100, 116, 139), 1, cx, cw);
+        }
+    }
 }
 
 static void files_click(int mx, int my) {
-    /* up button (toolbar, only shown below the root) */
-    if (files_depth > 0) {
-        Window *w = &g_windows[APP_FILES];
-        if (mx >= w->x + 2 + 8 && mx < w->x + 2 + 30 && my >= w->y + TITLE_H + 6 && my < w->y + TITLE_H + 28) {
-            files_depth = 0;
-            files_dir[0] = '\0';
-            g_need_render = 1;
-            return;
+    Window *w = &g_windows[APP_FILES];
+    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
+    int bx1, bx2, bx3, bx4;
+    files_btn_rects(cx, cw, &bx1, &bx2, &bx3, &bx4);
+    int by = cy + 6, bh = 22;
+    if (point_in(mx, my, bx1, by, 88, bh) || point_in(mx, my, bx2, by, 76, bh) ||
+        point_in(mx, my, bx3, by, 68, bh) || point_in(mx, my, bx4, by, 66, bh)) {
+        if (files_name_active) { files_name_active = 0; g_need_render = 1; return; }
+        if (point_in(mx, my, bx1, by, 88, bh)) files_begin_input(1, 0);
+        else if (point_in(mx, my, bx2, by, 76, bh)) files_begin_input(0, 0);
+        else if (point_in(mx, my, bx3, by, 68, bh)) files_begin_input(0, 1);
+        else {
+            int u = files_sel >= 0 ? files_user_at(files_sel) : -1;
+            if (u >= 0) { files_user[u].used = 0; files_sel = -1; }
         }
+        g_need_render = 1;
+        return;
     }
-    /* rows span the full content width */
+    if (files_name_active) return;
+    /* up button (toolbar, only shown below the root) */
+    if (files_depth > 0 && point_in(mx, my, cx + 8, cy + 6, 22, 22)) {
+        files_depth = 0;
+        files_dir[0] = '\0';
+        files_sel = -1;
+        g_need_render = 1;
+        return;
+    }
+    /* rows span the full content width: click selects, click again opens */
     for (int i = 0; i < files_row_count; i++) {
         if (my >= files_row_y[i] && my < files_row_y[i] + files_row_h[i]) {
             int idx = files_row_idx[i];
             if (idx < 0) {
                 files_depth = 0;
                 files_dir[0] = '\0';
+                files_sel = -1;
             } else {
-                int n = 0;
-                const FEntry *e = files_entries(&n);
-                if (idx < n && e[idx].folder) {
-                    kstrcpy(files_dir, e[idx].name);
+                int n = files_build_view();
+                if (idx < n && files_view[idx].folder && files_sel == idx) {
+                    kstrcpy(files_dir, files_view[idx].name);
                     files_depth = 1;
+                    files_sel = -1;
+                } else {
+                    files_sel = idx;
                 }
             }
             g_need_render = 1;
@@ -964,6 +1139,24 @@ static void ai_submit(void) {
     else if (contains_ci(text, "open notes")) { launch_app(APP_NOTES); ai_reply("Opening Notes. Start typing!"); }
     else if (contains_ci(text, "open clock") || contains_ci(text, "stopwatch")) { launch_app(APP_CLOCK); ai_reply("Opening Clock. Space starts and stops the stopwatch."); }
     else if (contains_ci(text, "open about")) { launch_app(APP_ABOUT); ai_reply("Opening About Sky OS."); }
+    else if (contains_ci(text, "open sky ai")) { ai_reply("I'm right here. Ask me anything - try \"help\"."); }
+    else if (contains_ci(text, "wallpaper") || contains_ci(text, "theme")) {
+        theme_idx = (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0]));
+        g_need_render = 1;
+        ai_reply("Next wallpaper, coming right up!");
+    }
+    else if (contains_ci(text, "coin")) {
+        ai_reply((timer_uptime_ms() >> 12) & 1 ? "Flipping... it's Heads!" : "Flipping... it's Tails!");
+    }
+    else if (contains_ci(text, "how many apps")) {
+        char nb[12];
+        char msg[64];
+        fmt_u32(nb, (unsigned)APP_COUNT);
+        kstrcpy(msg, "I count ");
+        kstrcat(msg, nb);
+        kstrcat(msg, " apps on this desktop.");
+        ai_reply(msg);
+    }
     else if (contains_ci(text, "shutdown") || contains_ci(text, "power off")) {
         ai_reply("Shutting down Sky OS. Goodbye!");
         kprint("Sky AI: shutting down on request.\n");
@@ -2179,6 +2372,8 @@ static int notes_len = 0;
 static int notes_pos = 0;
 static int notes_scroll = 0;
 static int notes_cols_cache = 48;
+static int notes_anchor = -1;
+static int notes_dragging = 0;
 
 static void notes_locate(int pos, int cols, int *line, int *col) {
     int l = 0, c = 0;
@@ -2210,7 +2405,64 @@ static void notes_insert(char ch) {
     notes_len++;
 }
 
+/* ── clipboard (shared by Notes / Terminal / Sky AI / Files input) ── */
+static char clipboard_buf[512];
+static int clipboard_len = 0;
+static void clipboard_copy(const char *s, int n) {
+    if (n > 511) n = 511;
+    if (n < 0) n = 0;
+    for (int i = 0; i < n; i++) clipboard_buf[i] = s[i];
+    clipboard_buf[n] = '\0';
+    clipboard_len = n;
+}
+static int notes_sel_range(int *lo, int *hi) {
+    if (notes_anchor < 0 || notes_anchor == notes_pos) return 0;
+    *lo = notes_anchor < notes_pos ? notes_anchor : notes_pos;
+    *hi = notes_anchor < notes_pos ? notes_pos : notes_anchor;
+    return 1;
+}
+static void notes_delete_range(int lo, int hi) {
+    int span = hi - lo;
+    if (span <= 0) return;
+    for (int i = lo; i + span < notes_len; i++) notes_buf[i] = notes_buf[i + span];
+    notes_len -= span;
+    notes_pos = lo;
+    notes_anchor = -1;
+}
+static int notes_pos_from_xy(int mx, int my) {
+    Window *w = &g_windows[APP_NOTES];
+    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
+    int cols = (cw - 32) / 8;
+    if (cols < 8) cols = 8;
+    int line = notes_scroll + (my - (cy + 14)) / 18;
+    int col = (mx - (cx + 16)) / 8;
+    if (line < 0) line = 0;
+    if (col < 0) col = 0;
+    return notes_pos_at(line, col, cols);
+}
+static void notes_clipboard_key(int c) {
+    int slo, shi;
+    if (c == KEY_CTRL_C) {
+        if (notes_sel_range(&slo, &shi)) clipboard_copy(notes_buf + slo, shi - slo);
+        else clipboard_copy(notes_buf, notes_len);
+    } else if (c == KEY_CTRL_X) {
+        if (notes_sel_range(&slo, &shi)) {
+            clipboard_copy(notes_buf + slo, shi - slo);
+            notes_delete_range(slo, shi);
+        }
+    } else if (c == KEY_CTRL_V) {
+        for (int i = 0; i < clipboard_len; i++) {
+            char ch = clipboard_buf[i];
+            if (ch == '\r') continue;
+            if (ch < 32 && ch != '\n') continue;
+            notes_insert(ch);
+        }
+        notes_anchor = -1;
+    }
+}
+
 static void notes_key(int c) {
+    if (c == KEY_LEFT || c == KEY_RIGHT || c == KEY_UP || c == KEY_DOWN) notes_anchor = -1;
     if (c == KEY_LEFT) { if (notes_pos > 0) notes_pos--; return; }
     if (c == KEY_RIGHT) { if (notes_pos < notes_len) notes_pos++; return; }
     if (c == KEY_UP || c == KEY_DOWN) {
@@ -2220,26 +2472,25 @@ static void notes_key(int c) {
         return;
     }
     if (c == '\b') {
+        int slo, shi;
+        if (notes_sel_range(&slo, &shi)) { notes_delete_range(slo, shi); return; }
         if (notes_pos <= 0) return;
         for (int i = notes_pos - 1; i < notes_len - 1; i++) notes_buf[i] = notes_buf[i + 1];
         notes_pos--;
         notes_len--;
         return;
     }
-    if (c == '\n') { notes_insert('\n'); return; }
-    if (c >= 32 && c < 127) notes_insert((char)c);
+    if (c == '\n' || (c >= 32 && c < 127)) {
+        int slo, shi;
+        if (notes_sel_range(&slo, &shi)) notes_delete_range(slo, shi);
+        notes_insert((char)c);
+    }
 }
 
 static void notes_click(int mx, int my) {
-    Window *w = &g_windows[APP_NOTES];
-    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
-    int cols = (cw - 32) / 8;
-    if (cols < 8) cols = 8;
-    int line = notes_scroll + (my - (cy + 14)) / 18;
-    int col = (mx - (cx + 16)) / 8;
-    if (line < 0) line = 0;
-    if (col < 0) col = 0;
-    notes_pos = notes_pos_at(line, col, cols);
+    notes_pos = notes_pos_from_xy(mx, my);
+    notes_anchor = notes_pos;
+    notes_dragging = 1;
     g_need_render = 1;
 }
 
@@ -2270,8 +2521,12 @@ static void notes_draw(Window *w, int cx, int cy, int cw, int ch) {
         for (int i = 0; i < notes_len; i++) {
             char nc = notes_buf[i];
             if (nc == '\n') { l++; c = 0; continue; }
-            if (l >= notes_scroll && l < notes_scroll + rows)
+            if (l >= notes_scroll && l < notes_scroll + rows) {
+                int slo2, shi2;
+                if (notes_sel_range(&slo2, &shi2) && i >= slo2 && i < shi2)
+                    fb_fill_rect(cx + 16 + c * 8, cy + 12 + (l - notes_scroll) * 18, 8, 16, COL(37, 99, 235));
                 fb_draw_char(cx + 16 + c * 8, cy + 14 + (l - notes_scroll) * 18, nc, COL(226, 232, 240), 1);
+            }
             if (++c >= cols) { l++; c = 0; }
         }
     }
@@ -2291,9 +2546,19 @@ static void notes_draw(Window *w, int cx, int cy, int cw, int ch) {
     fmt_u32(nb, (unsigned)(cur_col + 1));
     kstrcat(sb, nb);
     fb_draw_text(cx + 14, sy + 4, sb, COL(148, 163, 184), 1);
-    fmt_u32(nb, (unsigned)notes_len);
-    kstrcpy(sb, nb);
-    kstrcat(sb, " chars - kept in memory");
+    {
+        int slo3, shi3;
+        if (notes_sel_range(&slo3, &shi3)) {
+            kstrcpy(sb, "Selected ");
+            fmt_u32(nb, (unsigned)(shi3 - slo3));
+            kstrcat(sb, nb);
+            kstrcat(sb, " chars - Ctrl+C copy, Ctrl+X cut");
+        } else {
+            fmt_u32(nb, (unsigned)notes_len);
+            kstrcpy(sb, nb);
+            kstrcat(sb, " chars - kept in memory");
+        }
+    }
     fb_draw_text(cx + cw - 14 - fb_text_width(sb, 1), sy + 4, sb, COL(148, 163, 184), 1);
 }
 
@@ -2321,17 +2586,18 @@ static int clk_tm_remaining(void) {
 static int clock_is_running(void) {
     return clk_sw_running || (clk_tm_running && !clk_tm_done);
 }
-static void clk_beep(void) {
-    uint16_t div = (uint16_t)(1193182u / 880u);
+static void ui_beep(uint32_t freq, int ms) {
+    uint16_t div = (uint16_t)(1193182u / freq);
     uint32_t t0;
     outb(0x43, 0xB6);
     outb(0x42, (uint8_t)(div & 0xFF));
     outb(0x42, (uint8_t)(div >> 8));
     outb(0x61, (uint8_t)(inb(0x61) | 0x03));
     t0 = timer_uptime_ms();
-    while (timer_uptime_ms() - t0 < 150) { }
+    while ((int)(timer_uptime_ms() - t0) < ms) { }
     outb(0x61, (uint8_t)(inb(0x61) & 0xFC));
 }
+static void clk_beep(void) { ui_beep(880, 150); }
 static void clk_tick(void) {
     if (clk_tm_running && !clk_tm_done && timer_uptime_ms() >= clk_tm_end) {
         clk_tm_running = 0;
@@ -3021,6 +3287,48 @@ static void draw_context_menu(void) {
     }
 }
 
+/* titlebar right-click window menu */
+static int wm_open = 0, wm_x = 0, wm_y = 0, wm_type = -1;
+#define WM_W 204
+#define WM_ITEM_H 30
+#define WM_N 3
+static void toggle_maximize(Window *w);
+static void wm_rect(int *x, int *y, int *w, int *h) {
+    *w = WM_W;
+    *h = WM_N * WM_ITEM_H + 16;
+    *x = wm_x;
+    *y = wm_y;
+    if (*x + *w > g_fw - 8) *x = g_fw - 8 - *w;
+    if (*x < 8) *x = 8;
+    if (*y + *h > g_fh - TASKBAR_H - 8) *y = g_fh - TASKBAR_H - 8 - *h;
+    if (*y < 8) *y = 8;
+}
+static void wm_action(int idx) {
+    if (wm_type < 0) return;
+    Window *w = &g_windows[wm_type];
+    if (!w->used) return;
+    if (idx == 0) { w->minimized = 1; }
+    else if (idx == 1) { toggle_maximize(w); }
+    else if (idx == 2) { close_app(wm_type); }
+    g_need_render = 1;
+}
+static void draw_win_menu(void) {
+    int x, y, w, h;
+    wm_rect(&x, &y, &w, &h);
+    draw_soft_shadow(x, y, w, h, 14);
+    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 200);
+    const char *items[WM_N];
+    Window *win = &g_windows[wm_type];
+    items[0] = "Minimize";
+    items[1] = (win && win->maximized) ? "Restore" : "Maximize";
+    items[2] = "Close";
+    for (int i = 0; i < WM_N; i++) {
+        int iy = y + 8 + i * WM_ITEM_H;
+        fb_fill_rounded(x + 10, iy + 9, 10, 10, 3, g_accent);
+        fb_draw_text(x + 30, iy + 7, items[i], COL(226, 232, 240), 1);
+    }
+}
+
 static void handle_mouse_right(int mx, int my); /* fwd: defined after handle_mouse_press */
 
 static void render_scene(void) {
@@ -3044,6 +3352,7 @@ static void render_scene(void) {
     }
     if (g_start_open) draw_start_menu();
     if (ctx_open) draw_context_menu();
+    if (wm_open) draw_win_menu();
     draw_taskbar();
 }
 
@@ -3114,6 +3423,7 @@ static void win_min_size(int t, int *mw, int *mh) {
         case APP_MINES:   *mw = 300; *mh = 400; break;
         case APP_CLOCK:   *mw = 380; *mh = 380; break;
         case APP_TERMINAL:*mw = 320; *mh = 220; break;
+        case APP_FILES:   *mw = 470; *mh = 300; break;
         default: break;
     }
 }
@@ -3151,6 +3461,19 @@ static void handle_mouse_press(int mx, int my) {
             }
             return; /* clicked panel padding: ignore */
         }
+    }
+
+    if (wm_open) {
+        int wx2, wy2, ww2, wh2;
+        wm_rect(&wx2, &wy2, &ww2, &wh2);
+        if (point_in(mx, my, wx2, wy2, ww2, wh2)) {
+            int idx = (my - wy2 - 8) / 30;
+            wm_open = 0;
+            if (idx >= 0 && idx < WM_N) wm_action(idx);
+            return;
+        }
+        wm_open = 0;
+        g_need_render = 1;
     }
 
     if (ctx_open) {
@@ -3276,6 +3599,7 @@ static void handle_mouse_press(int mx, int my) {
 
 static void handle_mouse_right(int mx, int my) {
     if (g_start_open) { g_start_open = 0; g_need_render = 1; }
+    if (wm_open) { wm_open = 0; g_need_render = 1; return; }
     if (ctx_open) { ctx_open = 0; g_need_render = 1; return; }
     for (int zi = g_zcount - 1; zi >= 0; zi--) {
         int t = g_zorder[zi];
@@ -3283,6 +3607,10 @@ static void handle_mouse_right(int mx, int my) {
         if (!w->used || w->minimized) continue;
         if (!point_in(mx, my, w->x, w->y, w->w, w->h)) continue;
         if (focused_type() != t) { bring_to_front(t); g_need_render = 1; }
+        if (my < w->y + TITLE_H && mx < w->x + w->w - 98) {
+            wm_type = t; wm_x = mx; wm_y = my; wm_open = 1; g_need_render = 1;
+            return;
+        }
         if (t == APP_MINES) mines_flag_click(mx, my);
         return;
     }
@@ -3299,6 +3627,48 @@ static void dispatch_key(int c) {
         if (g_start_open) { g_start_open = 0; g_need_render = 1; }
         if (cal_open) { cal_open = 0; g_need_render = 1; }
         if (ctx_open) { ctx_open = 0; g_need_render = 1; }
+        if (wm_open) { wm_open = 0; g_need_render = 1; }
+        if (files_name_active) { files_name_active = 0; g_need_render = 1; }
+        return;
+    }
+    if ((c == KEY_CTRL_C || c == KEY_CTRL_V || c == KEY_CTRL_X) && !g_start_open) {
+        int ft2 = focused_type();
+        if (ft2 == APP_NOTES) { notes_clipboard_key(c); g_need_render = 1; }
+        else if (ft2 == APP_TERMINAL) {
+            if (c == KEY_CTRL_C) clipboard_copy(term_input, term_input_len);
+            else if (c == KEY_CTRL_X) {
+                clipboard_copy(term_input, term_input_len);
+                term_input_len = 0;
+                term_input[0] = '\0';
+            } else {
+                for (int i = 0; i < clipboard_len; i++) {
+                    char ch = clipboard_buf[i];
+                    if (ch == '\r') continue;
+                    if (ch == '\n') ch = ' ';
+                    if (ch < 32) continue;
+                    term_feed_char(ch, 0);
+                }
+            }
+            g_need_render = 1;
+        } else if (ft2 == APP_SKYAI) {
+            if (c == KEY_CTRL_C) clipboard_copy(ai_input, ai_input_len);
+            else if (c == KEY_CTRL_V) {
+                for (int i = 0; i < clipboard_len; i++) {
+                    char ch = clipboard_buf[i];
+                    if (ch == '\r') continue;
+                    if (ch == '\n') ch = ' ';
+                    if (ch < 32) continue;
+                    ai_feed_char(ch);
+                }
+            }
+            g_need_render = 1;
+        } else if (ft2 == APP_FILES && files_name_active && c == KEY_CTRL_V) {
+            for (int i = 0; i < clipboard_len; i++) {
+                char ch = clipboard_buf[i];
+                if (ch >= 32 && ch < 127) files_name_push(ch);
+            }
+            g_need_render = 1;
+        }
         return;
     }
     if ((c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT) && !g_start_open) {
@@ -3344,6 +3714,7 @@ static void dispatch_key(int c) {
     else if (t == APP_CALC) { calc_key((char)c); g_need_render = 1; }
     else if (t == APP_NOTES) { notes_key(c); g_need_render = 1; }
     else if (t == APP_CLOCK) { clock_key(c); g_need_render = 1; }
+    else if (t == APP_FILES && files_name_active) { files_input_key(c); g_need_render = 1; }
     /* other apps: keyboard reserved (paint/monitor/settings/about) */
 }
 
@@ -3503,6 +3874,8 @@ static void login_run(void) {
         __asm__ volatile ("pause");
     }
     restore_cursor();
+    ui_beep(659, 90);
+    ui_beep(988, 150);
 }
 
 void gui_run(void) {
@@ -3587,6 +3960,9 @@ void gui_run(void) {
                 }
             } else if (paint_drawing && g_windows[APP_PAINT].used) {
                 paint_stroke_to(mx, my);
+            } else if (notes_dragging && g_windows[APP_NOTES].used && focused_type() == APP_NOTES) {
+                int np = notes_pos_from_xy(mx, my);
+                if (np != notes_pos) { notes_pos = np; g_need_render = 1; }
             }
             cpu_activity = 1;
         } else {
@@ -3606,6 +3982,7 @@ void gui_run(void) {
             drag_type = -1;
             resize_type = -1;
             paint_drawing = 0;
+            notes_dragging = 0;
             paint_last_valid = 0;
         }
         if (mx != prev_x || my != prev_y) cpu_activity = 1;

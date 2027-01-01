@@ -55,7 +55,7 @@ to a corner (drag a snapped window's titlebar to pull it free); drag a window's 
 titlebar maximizes/restores; the clock widget opens a calendar popup; right-clicking
 the desktop opens a context menu (wallpaper themes, quick app launch); and the
 Terminal recalls previous commands with the ↑/↓ arrow keys, completes command names with Tab, and launches apps with
-`sky-*-app` commands.
+`sky-*-app` commands. Files creates, renames and deletes your own folders and files (built-in entries are protected), right-clicking a titlebar offers Minimize/Maximize/Close, and Ctrl+C/X/V copy, cut and paste in Notes (with drag-to-select text), the Terminal and Sky AI.
 
 ## 🗂️ Folder structure — thousands tracked, 100,000+ generated
 
