@@ -192,6 +192,7 @@ static const Theme THEMES[4] = {
 static int theme_idx = 0;
 static uint32_t g_accent = COL(56, 189, 248);
 static int g_shadows = 1;
+static int g_glass = 1;
 
 enum { APP_TERMINAL = 0, APP_FILES, APP_SKYAI, APP_PAINT, APP_CALC, APP_MINES, APP_NOTES, APP_CLOCK, APP_STORE, APP_MONITOR, APP_SETTINGS, APP_ABOUT, APP_COUNT };
 
@@ -344,6 +345,17 @@ static void draw_soft_shadow(int x, int y, int w, int h, int r) {
     }
 }
 
+/* Frosted-glass panel: blur the backdrop, lay the tint, then a crisp
+ * top highlight + bottom shade so the panel edge reads as real glass. */
+static void draw_glass_panel(int x, int y, int w, int h, int r, uint32_t tint, int alpha) {
+    if (g_glass) fb_blur_rect(x, y, w, h, 7);
+    fb_blend_rounded(x, y, w, h, r, tint, alpha);
+    if (w > 2 * r && h > 2) {
+        fb_blend_rect(x + r, y, w - 2 * r, 1, COL(255, 255, 255), 56);
+        fb_blend_rect(x + r, y + h - 1, w - 2 * r, 1, COL(0, 0, 0), 70);
+    }
+}
+
 static int icon_u(int pct, int size) { return pct * size / 100; }
 
 /* Detailed glyph artwork drawn inside an app icon tile. */
@@ -472,9 +484,15 @@ static void draw_app_icon_tile(int x, int y, int size, int type) {
     fb_fill_rounded_gradient(x, y, size, size, r,
                              lerp_color(base, COL(255, 255, 255), 38),
                              lerp_color(base, COL(0, 0, 0), 20));
+    if (size >= 18)
+        fb_blend_rect(x + r, y + size - size / 4, size - 2 * r, size / 4, COL(0, 0, 0), 16);
     if (size >= 24)
         fb_blend_rounded(x + size / 10, y + size / 8, size * 8 / 10, size / 3, r, COL(255, 255, 255), 36);
-    if (size < 30) {
+    if (size >= 18) {
+        fb_blend_rect(x + r, y + 1, size - 2 * r, 1, COL(255, 255, 255), 100);
+        fb_blend_rect(x + r, y + size - 2, size - 2 * r, 1, COL(0, 0, 0), 70);
+    }
+    if (size < 24) {
         int tw = fb_text_width(APPS[type].mono, 1);
         fb_draw_text(x + (size - tw) / 2, y + (size - 8) / 2, APPS[type].mono, COL(255, 255, 255), 1);
         return;
@@ -1883,7 +1901,7 @@ static void settings_draw(Window *w, int cx, int cy, int cw, int ch) {
         fb_fill_rounded(x + 4, yy + 4, 26, 9, 4, COL(255, 255, 255));
     }
 
-    int ty = cy + 258;
+    int ty = cy + 238;
     dtext(cx + 18, ty + 6, "Window shadows", COL(71, 85, 105), 1, cx, cw);
     int tx = cx + 190, tw = 58, th = 28;
     if (g_shadows) {
@@ -1894,6 +1912,17 @@ static void settings_draw(Window *w, int cx, int cy, int cw, int ch) {
         fb_fill_rounded(tx, ty, tw, th, 14, COL(203, 213, 225));
     }
     fb_fill_rounded(g_shadows ? tx + tw - 24 : tx + 4, ty + 4, 20, 20, 10, COL(255, 255, 255));
+
+    int gy2 = cy + 274;
+    dtext(cx + 18, gy2 + 6, "Frosted glass", COL(71, 85, 105), 1, cx, cw);
+    if (g_glass) {
+        fb_fill_rounded_gradient(tx, gy2, tw, th, 14,
+                                 lerp_color(g_accent, COL(255, 255, 255), 25),
+                                 lerp_color(g_accent, COL(0, 0, 0), 10));
+    } else {
+        fb_fill_rounded(tx, gy2, tw, th, 14, COL(203, 213, 225));
+    }
+    fb_fill_rounded(g_glass ? tx + tw - 24 : tx + 4, gy2 + 4, 20, 20, 10, COL(255, 255, 255));
 
     int dy2 = cy + 316;
     dtext(cx + 18, dy2, "Display", COL(71, 85, 105), 1, cx, cw);
@@ -1930,10 +1959,16 @@ static void settings_click(int mx, int my) {
             return;
         }
     }
-    int ty = w->y + TITLE_H + 258;
+    int ty = w->y + TITLE_H + 238;
     int tx = w->x + 2 + 190;
     if (mx >= tx && mx < tx + 58 && my >= ty && my < ty + 28) {
         g_shadows = !g_shadows;
+        g_need_render = 1;
+        return;
+    }
+    int gy2 = w->y + TITLE_H + 274;
+    if (mx >= tx && mx < tx + 58 && my >= gy2 && my < gy2 + 28) {
+        g_glass = !g_glass;
         g_need_render = 1;
     }
 }
@@ -3126,6 +3161,38 @@ static void draw_wallpaper(void) {
     }
     fb_blend_circle_soft((int)(w * 0.72), (int)(h * 0.20), (int)(w * 0.15), th->accent, 72);
     fb_blend_circle_soft((int)(w * 0.14), (int)(h * 0.64), (int)(w * 0.19), th->glow, 56);
+    if (theme_idx == 0) {
+        /* aurora ribbons: three translucent bands waving across the sky.
+         * The centreline is a 3-tap-smoothed triangle wave so the ribbon
+         * bends like cloth instead of folding like paper, and the soft
+         * quadratic alpha falloff (9 slices) hides the strata. */
+        static const uint32_t band_col[3] = { COL(52, 211, 153), COL(56, 189, 248), COL(167, 139, 250) };
+        for (int b = 0; b < 3; b++) {
+            int base_y = h * (12 + b * 7) / 100;
+            int half_h = h * (34 - b * 6) / 1000 + 8;
+            for (int bx = 0; bx < w; bx += 6) {
+                int wave = 0;
+                for (int tap = -1; tap <= 1; tap++) {
+                    int xx = bx + tap * 14 + b * 91;
+                    int p1 = xx & 511;
+                    int w1 = p1 < 256 ? p1 : 511 - p1;
+                    int p2 = (xx + b * 173) & 255;
+                    int w2 = p2 < 128 ? p2 : 255 - p2;
+                    wave += (w1 - 128) * h / 2600 + (w2 - 64) * h / 5200;
+                }
+                int cyy = base_y + wave / 3;
+                int p2b = (bx + b * 173) & 255;
+                int w2b = p2b < 128 ? p2b : 255 - p2b;
+                int hh2 = half_h - half_h / 4 + w2b * half_h / 256;
+                for (int s2 = 0; s2 < 9; s2++) {
+                    int d2 = s2 >= 4 ? s2 - 4 : 4 - s2;
+                    int a2 = 30 - d2 * d2 * 30 / 16;
+                    if (a2 <= 0) continue;
+                    fb_blend_rect(bx, cyy - hh2 + s2 * hh2 / 4, 6, hh2 / 4 + 1, band_col[b], a2);
+                }
+            }
+        }
+    }
     if (th->sun) {
         /* setting sun low over the ridges (Sunset theme) */
         int sunx = (int)(w * 0.84), suny = (int)(h * 0.70), sunr = h / 26;
@@ -3153,8 +3220,11 @@ static void draw_wallpaper(void) {
             int sx = (int)((s >> 16) % (uint32_t)w);
             s = s * 1664525u + 1013904223u;
             int sy = (int)((s >> 16) % (uint32_t)(h * 3 / 5));
-            fb_fill_rect(sx, sy, 2, 2, COL(226, 232, 240));
-            if ((sk & 7) == 0) fb_fill_rect(sx - 1, sy + 1, 4, 1, COL(148, 163, 184));
+            fb_blend_rect(sx, sy, 2, 2, COL(226, 232, 240), 205);
+            if ((sk & 7) == 0) {
+                fb_blend_rect(sx - 1, sy + 1, 4, 1, COL(148, 163, 184), 120);
+                fb_blend_rect(sx + 1, sy - 1, 1, 4, COL(148, 163, 184), 90);
+            }
         }
     }
     int ridges[3] = { (int)(h * 0.80), (int)(h * 0.87), (int)(h * 0.93) };
@@ -3232,7 +3302,7 @@ static void draw_desktop_widget(void) {
     int wx = g_fw - 300, wy = 26, ww = 274, wh = 118;
     if (wx < 200) return;
     draw_soft_shadow(wx, wy, ww, wh, 18);
-    fb_blend_rounded(wx, wy, ww, wh, 18, COL(2, 6, 23), 150);
+    draw_glass_panel(wx, wy, ww, wh, 18, COL(2, 6, 23), 138);
     fb_fill_rounded(wx + 2, wy + 2, ww - 4, 2, 1, COL(125, 211, 252));
     draw_text_tracked(wx + 20, wy + 16, "SKY OS 1.0", COL(125, 211, 252), 1, 2);
     fb_draw_text(wx + 20, wy + 34, tb, COL(248, 250, 252), 3);
@@ -3282,6 +3352,7 @@ static void draw_window(Window *w) {
     uint32_t t_top = focused ? lerp_color(g_accent, COL(255, 255, 255), 22) : COL(148, 163, 184);
     uint32_t t_bot = focused ? lerp_color(g_accent, COL(0, 0, 0), 34) : COL(100, 116, 139);
     fb_fill_rounded_gradient(x, y, ww, TITLE_H, 12, t_top, t_bot);
+    fb_blend_rect(x + 12, y + 1, ww - 24, 1, COL(255, 255, 255), 70);
     fb_fill_rect(x, y + TITLE_H - 12, ww, 12, t_bot);
     draw_app_icon_tile(x + 10, y + 8, 18, w->type);
     char title[40];
@@ -3341,7 +3412,7 @@ static void draw_clock_region(void) {
     int w = 190;
     int x = g_fw - w;
     int y = g_fh - TASKBAR_H;
-    fb_fill_rect(x + 6, y + 6, w - 12, TASKBAR_H - 12, COL(9, 13, 26));
+    fb_blend_rect(x + 6, y + 6, w - 12, TASKBAR_H - 12, COL(9, 13, 26), 205);
     fb_fill_rect(x + 6, y + 8, 1, TASKBAR_H - 16, COL(51, 65, 85));
     char tb[32];
     clock_string(tb, 0);
@@ -3359,8 +3430,14 @@ static void draw_clock_region(void) {
 static void draw_taskbar(void) {
     int y = g_fh - TASKBAR_H;
     const Theme *th = &THEMES[theme_idx];
-    fb_fill_rect(0, y, g_fw, TASKBAR_H, COL(9, 13, 26));
-    fb_blend_rect(0, y, g_fw, TASKBAR_H, th->bot, 70);
+    if (g_glass) {
+        /* acrylic: the wallpaper, blurred, under a dark tint */
+        fb_blur_rect(0, y, g_fw, TASKBAR_H, 6);
+        fb_blend_rect(0, y, g_fw, TASKBAR_H, COL(9, 13, 26), 172);
+    } else {
+        fb_fill_rect(0, y, g_fw, TASKBAR_H, COL(9, 13, 26));
+        fb_blend_rect(0, y, g_fw, TASKBAR_H, th->bot, 70);
+    }
     fb_fill_rounded_gradient(0, y, g_fw, 3, 1, lerp_color(g_accent, COL(255, 255, 255), 30), g_accent);
     fb_fill_rect(0, y + 3, g_fw, 1, lerp_color(g_accent, COL(0, 0, 0), 45));
     fb_fill_rounded_gradient(12, y + 8, 104, 28, 14,
@@ -3426,7 +3503,7 @@ static void draw_start_menu(void) {
     int x, y, w, h;
     start_menu_rect(&x, &y, &w, &h);
     draw_soft_shadow(x, y, w, h, 14);
-    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 215);
+    draw_glass_panel(x, y, w, h, 14, COL(2, 6, 23), 180);
     fb_fill_rounded_gradient(x, y, w, 3, 1, lerp_color(g_accent, COL(255, 255, 255), 30), g_accent);
     draw_sparkle(x + 34, y + 30, 12, g_accent);
     draw_sparkle(x + 34, y + 30, 6, COL(255, 255, 255));
@@ -3538,7 +3615,7 @@ static void draw_calendar(void) {
     };
     int wx = g_fw - 300, wy = 26 + 118 + 10, ww = 274, wh = 230;
     draw_soft_shadow(wx, wy, ww, wh, 16);
-    fb_blend_rounded(wx, wy, ww, wh, 16, COL(2, 6, 23), 190);
+    draw_glass_panel(wx, wy, ww, wh, 16, COL(2, 6, 23), 175);
     char title[24];
     kstrcpy(title, MONTHS[tt.month - 1]);
     kstrcat(title, " ");
@@ -3608,7 +3685,7 @@ static void draw_context_menu(void) {
     int x, y, w, h;
     ctx_rect(&x, &y, &w, &h);
     draw_soft_shadow(x, y, w, h, 14);
-    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 200);
+    draw_glass_panel(x, y, w, h, 14, COL(2, 6, 23), 182);
     for (int i = 0; i < CTX_N; i++) {
         int iy = y + 8 + i * CTX_ITEM_H;
         fb_fill_rounded(x + 10, iy + 9, 10, 10, 3, g_accent);
@@ -3645,7 +3722,7 @@ static void draw_win_menu(void) {
     int x, y, w, h;
     wm_rect(&x, &y, &w, &h);
     draw_soft_shadow(x, y, w, h, 14);
-    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 200);
+    draw_glass_panel(x, y, w, h, 14, COL(2, 6, 23), 182);
     const char *items[WM_N];
     Window *win = &g_windows[wm_type];
     items[0] = "Minimize";

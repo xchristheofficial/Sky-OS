@@ -40,12 +40,14 @@ and Paint draws mouse strokes into its canvas buffer.
 
 The desktop has a complete visual system, all drawn by the kernel's own
 software rasterizer: four wallpaper themes (Aurora, Ocean, Sunset, Graphite)
-with multi-stop gradient skies, soft nebula glows, a cratered moon, scattered
-stars and layered ridge silhouettes; a glass desktop clock widget with live
-time, date and uptime; gradient window chrome with tracked-caps titles, soft
-feathered shadows and glossy window buttons; hand-drawn app icon artwork
+with multi-stop gradient skies, soft nebula glows, waving aurora ribbons (Aurora theme), a cratered moon,
+scattered stars and layered ridge silhouettes; a frosted-glass desktop clock widget (blurred backdrop, toggleable
+in Settings) with live time, date and uptime; gradient window chrome with tracked-caps titles, soft
+feathered shadows and glossy window buttons; antialiased typography from a generated 16x16
+coverage font (tools/generate_aa_font.py); hand-drawn app icon artwork
 (terminal prompt, folder, AI sparkle, paint palette, calculator keypad, mine, notepad, clock face, shopping bag, pulse graph, gear, info);
-a glass start menu and taskbar with gradient Sky button and system tray; and
+frosted-glass start menu, calendar and context menus plus an acrylic
+taskbar, with gradient Sky button and system tray; and
 polished app surfaces — chat bubbles in Sky AI, row cards in Files, a gloss
 palette and bucket-fill tool in Paint, a grid-lined graph panel in Monitor, gradient theme cards
 in Settings, a dark-display keypad in Calculator, a numbered mine grid with LED counters
