@@ -15,5 +15,9 @@ char keyboard_getchar(void);
 #define KEY_ESC     (-1)
 #define KEY_BACKSPACE (-2)
 #define KEY_ENTER   (-3)
+#define KEY_UP      (-4)
+#define KEY_DOWN    (-5)
+#define KEY_LEFT    (-6)
+#define KEY_RIGHT   (-7)
 
 #endif /* SKY_KEYBOARD_H */

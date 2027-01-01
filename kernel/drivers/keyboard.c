@@ -51,7 +51,17 @@ int keyboard_getc(void) {
     uint8_t sc = inb(KB_DATA);
 
     if (sc == 0xE0) { g_extended = 1; return 0; }        /* ext prefix */
-    if (g_extended) { g_extended = 0; return 0; }        /* swallow ext key */
+    if (g_extended) {
+        g_extended = 0;
+        if (sc & 0x80) return 0;                          /* ext key release */
+        switch (sc) {
+            case 0x48: return KEY_UP;
+            case 0x50: return KEY_DOWN;
+            case 0x4B: return KEY_LEFT;
+            case 0x4D: return KEY_RIGHT;
+            default: return 0;                            /* swallow other ext keys */
+        }
+    }
 
     int released = (sc & RELEASE) != 0;
     uint8_t code = sc & 0x7F;
