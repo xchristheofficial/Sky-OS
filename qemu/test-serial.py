@@ -128,6 +128,34 @@ def annotate(title, payload_bytes):
     print(f"::error title={title}::{enc}")
 
 
+def query_monitor():
+    """Ask the still-running guest where it is stuck: registers + status.
+    EIP lands in SeaBIOS (0xFxxxx), stage-1 (0x7xxx), or the kernel
+    (0x1xxxx+) — or a reset loop — which localises a silent boot."""
+    out = bytearray()
+    try:
+        mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        mon.settimeout(2)
+        mon.connect(str(MON_SOCK))
+        for cmd in (b"info status\n", b"info registers\n"):
+            mon.sendall(cmd)
+            end = time.time() + 2
+            while time.time() < end:
+                try:
+                    chunk = mon.recv(65536)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                out += chunk
+                if out.rstrip().endswith(b"(qemu)"):
+                    break
+        mon.close()
+    except OSError as exc:
+        out += f"\nmonitor query failed: {exc}".encode()
+    return bytes(out)
+
+
 def main():
     if not IMG.exists():
         print(f"{IMG} not found — build it first: make kernel")
@@ -139,6 +167,7 @@ def main():
         return 1
 
     SOCK.unlink(missing_ok=True)
+    MON_SOCK.unlink(missing_ok=True)
     print(f"Booting Sky OS headlessly in QEMU ({qemu})...")
     print(f"Serial log -> {LOG.relative_to(ROOT)}")
 
@@ -149,9 +178,12 @@ def main():
             "-machine", "pc", "-cpu", "qemu32", "-m", "64M",
             "-drive", f"file={IMG},format=raw,if=floppy",
             "-boot", "order=a",
-            "-display", "none", "-monitor", "none",
+            "-display", "none",
             "-chardev", f"socket,path={SOCK},server=on,wait=on,id=ser0",
             "-serial", "chardev:ser0",
+            "-d", "guest_errors,cpu_reset",
+            "-D", str(DEBUG_LOG),
+            "-monitor", f"unix:{MON_SOCK},server,nowait",
         ],
         stdin=subprocess.DEVNULL,
         stdout=err_f,
@@ -161,6 +193,7 @@ def main():
     driver = None
     powered_off = False
     driver_error = ""
+    monitor_info = b""
     try:
         # wait=on: QEMU holds the guest at reset until we connect, so
         # no early boot output can be missed.
@@ -192,8 +225,12 @@ def main():
             powered_off = proc.returncode is not None
         except subprocess.TimeoutExpired:
             powered_off = False
+    except Exception:
+        driver_error = traceback.format_exc()
+        print(driver_error, file=sys.stderr)
     finally:
         if proc.poll() is None:
+            monitor_info = query_monitor()
             proc.terminate()
             try:
                 proc.wait(timeout=5)
@@ -237,7 +274,9 @@ def main():
         annotate("QemuSerialLogTailB64", raw[-3000:])
         err_f.close()
         annotate("QemuStderrTailB64", ERR_LOG.read_bytes()[-2000:] if ERR_LOG.exists() else b"")
+        annotate("QemuDebugSize", str(DEBUG_LOG.stat().st_size if DEBUG_LOG.exists() else -1).encode())
         annotate("QemuDebugTailB64", DEBUG_LOG.read_bytes()[-3000:] if DEBUG_LOG.exists() else b"")
+        annotate("QemuMonitorB64", monitor_info[-3000:])
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
