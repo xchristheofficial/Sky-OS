@@ -131,32 +131,64 @@ def annotate(title, payload_bytes):
     print(f"::error title={title}::{enc}")
 
 
-def query_monitor():
-    """Ask the still-running guest where it is stuck: registers + status.
-    EIP lands in SeaBIOS (0xFxxxx), stage-1 (0x7xxx), or the kernel
-    (0x1xxxx+) — or a reset loop — which localises a silent boot."""
+def _monitor_cmd(mon, cmd):
+    mon.sendall(cmd + b"\n")
     out = bytearray()
+    end = time.time() + 3
+    while time.time() < end:
+        try:
+            chunk = mon.recv(65536)
+        except socket.timeout:
+            break
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+        if out.rstrip().endswith(b"(qemu)"):
+            break
+    return bytes(out)
+
+
+def probe_guest():
+    """Ask the still-running guest where it is stuck, and what it loaded.
+    Returns (monitor_text, vga_text, load_report): registers/status,
+    the VGA text buffer decoded as ASCII, and a comparison of guest
+    RAM at 0x10000 against the built kernel binary — which between
+    them localise a silent boot to SeaBIOS, stage-1, the load, or
+    the kernel entry path."""
+    mon_out = bytearray()
+    vga_text = ""
+    load_report = "not probed"
     try:
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.settimeout(2)
         mon.connect(str(MON_SOCK))
-        for cmd in (b"info status\n", b"info registers\n"):
-            mon.sendall(cmd)
-            end = time.time() + 2
-            while time.time() < end:
-                try:
-                    chunk = mon.recv(65536)
-                except socket.timeout:
-                    break
-                if not chunk:
-                    break
-                out += chunk
-                if out.rstrip().endswith(b"(qemu)"):
-                    break
+        mon_out += _monitor_cmd(mon, b"info status")
+        mon_out += _monitor_cmd(mon, b"info registers")
+        vga_file = ROOT / "build" / "qemu-vga.bin"
+        mon_out += _monitor_cmd(mon, f"pmemsave 0xb8000 4000 {vga_file}".encode())
+        kern_file = ROOT / "build" / "qemu-guestkernel.bin"
+        mon_out += _monitor_cmd(mon, f"pmemsave 0x10000 70000 {kern_file}".encode())
         mon.close()
+        if vga_file.exists():
+            raw = vga_file.read_bytes()
+            chars = raw[0::2]
+            vga_text = "".join(chr(c) if 32 <= c < 127 else " " for c in chars)
+        kern_bin = ROOT / "build" / "kernel" / "sky-kernel.bin"
+        if kern_file.exists() and kern_bin.exists():
+            guest = kern_file.read_bytes()
+            expect = kern_bin.read_bytes()
+            if guest[:len(expect)] == expect:
+                load_report = f"kernel image at 0x10000 matches build ({len(expect)} bytes)"
+            else:
+                off = next((i for i in range(min(len(guest), len(expect)))
+                            if guest[i] != expect[i]), -1)
+                load_report = (f"kernel image MISMATCH at offset {off}: "
+                               f"guest={guest[off:off+8].hex()} build={expect[off:off+8].hex()}")
     except OSError as exc:
-        out += f"\nmonitor query failed: {exc}".encode()
-    return bytes(out)
+        mon_out += f"\nmonitor probe failed: {exc}".encode()
+    return bytes(mon_out), vga_text, load_report
 
 
 def main():
@@ -184,7 +216,7 @@ def main():
             "-display", "none",
             "-chardev", f"socket,path={SOCK},server=on,wait=on,id=ser0",
             "-serial", "chardev:ser0",
-            "-d", "guest_errors,cpu_reset",
+            "-d", "guest_errors,cpu_reset,int",
             "-D", str(DEBUG_LOG),
             "-monitor", f"unix:{MON_SOCK},server,nowait",
         ],
@@ -197,6 +229,8 @@ def main():
     powered_off = False
     driver_error = ""
     monitor_info = b""
+    vga_text = ""
+    load_report = ""
     try:
         # wait=on: QEMU holds the guest at reset until we connect, so
         # no early boot output can be missed.
@@ -233,7 +267,7 @@ def main():
         print(driver_error, file=sys.stderr)
     finally:
         if proc.poll() is None:
-            monitor_info = query_monitor()
+            monitor_info, vga_text, load_report = probe_guest()
             proc.terminate()
             try:
                 proc.wait(timeout=5)
@@ -280,6 +314,9 @@ def main():
         annotate("QemuDebugSize", str(DEBUG_LOG.stat().st_size if DEBUG_LOG.exists() else -1).encode())
         annotate("QemuDebugTailB64", DEBUG_LOG.read_bytes()[-3000:] if DEBUG_LOG.exists() else b"")
         annotate("QemuMonitorB64", monitor_info[-3000:])
+        annotate("QemuVgaTextB64", vga_text.encode()[:3000])
+        annotate("QemuLoadReportB64", load_report.encode())
+        annotate("QemuDebugHeadB64", DEBUG_LOG.read_bytes()[:3000] if DEBUG_LOG.exists() else b"")
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
