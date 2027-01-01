@@ -3,7 +3,7 @@
  * Contract with SeaBIOS/QEMU: BIOS loads this 512-byte sector at
  * 0x7C00 and jumps to it with DL = boot drive. We then:
  *   1. print a boot message (BIOS int 10h teletype),
- *   2. load LOAD_SECTORS (160) kernel sectors from the floppy
+ *   2. load LOAD_SECTORS kernel sectors from the floppy
  *      (CHS int 13h AH=02, walking 80/2/18 geometry) to 0x1000:0000
  *      — linear 0x10000, exactly the kernel's link address,
  *   3. enable the A20 line (fast gate, port 0x92),

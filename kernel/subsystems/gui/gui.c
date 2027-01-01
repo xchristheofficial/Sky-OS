@@ -193,7 +193,7 @@ static int theme_idx = 0;
 static uint32_t g_accent = COL(56, 189, 248);
 static int g_shadows = 1;
 
-enum { APP_TERMINAL = 0, APP_FILES, APP_SKYAI, APP_PAINT, APP_CALC, APP_MONITOR, APP_SETTINGS, APP_ABOUT, APP_COUNT };
+enum { APP_TERMINAL = 0, APP_FILES, APP_SKYAI, APP_PAINT, APP_CALC, APP_MINES, APP_NOTES, APP_MONITOR, APP_SETTINGS, APP_ABOUT, APP_COUNT };
 
 typedef struct {
     const char *name;
@@ -209,6 +209,8 @@ static const AppMeta APPS[APP_COUNT] = {
     { "Sky AI",   "Ask the OS anything",  "AI", COL(124, 58, 237), 300, 110, 580, 460 },
     { "Paint",    "Draw with the mouse",  "Pa", COL(219, 39, 119), 130, 48, 660, 510 },
     { "Calculator", "Everyday arithmetic", "Ca", COL(13, 148, 136), 596, 168, 320, 452 },
+    { "Minesweeper", "Classic mine hunt", "Ms", COL(190, 24, 24), 150, 100, 360, 476 },
+    { "Notes", "Plain-text editor", "No", COL(234, 179, 8), 430, 80, 520, 480 },
     { "Monitor",  "CPU + system status",  "Mo", COL(5, 150, 105), 370, 84, 540, 430 },
     { "Settings", "Wallpaper + accents",  "Se", COL(71, 85, 105), 310, 120, 580, 430 },
     { "About Sky", "System information",  "i",  COL(37, 99, 235), 340, 150, 470, 390 },
@@ -218,7 +220,7 @@ typedef struct {
     int type, used, minimized, maximized;
     int x, y, w, h;
     int sx, sy, sw, sh; /* saved rect while maximized */
-    int snapped;        /* 0 = free, 1 = left half, 2 = right half */
+    int snapped;        /* 0 = free, 1 = left half, 2 = right half, 3-6 = corner quarters */
 } Window;
 
 static Window g_windows[APP_COUNT];
@@ -412,6 +414,25 @@ static void draw_app_icon_symbol(int type, int x, int y, int size) {
                 }
             break;
         }
+        case APP_MINES: {
+            uint32_t dark = COL(15, 23, 42);
+            int rr = icon_u(19, size);
+            int tt = icon_u(5, size); if (tt < 2) tt = 2;
+            fb_fill_rect(cx - tt / 2, cy - icon_u(33, size), tt, icon_u(66, size), dark);
+            fb_fill_rect(cx - icon_u(33, size), cy - tt / 2, icon_u(66, size), tt, dark);
+            fb_fill_circle(cx, cy, rr > 0 ? rr : 2, dark);
+            fb_fill_circle(cx - icon_u(6, size), cy - icon_u(7, size),
+                           icon_u(4, size) > 0 ? icon_u(4, size) : 1, COL(226, 232, 240));
+            break;
+        }
+        case APP_NOTES: {
+            fb_fill_rounded(x + icon_u(17, size), y + icon_u(12, size), icon_u(66, size), icon_u(76, size), icon_u(8, size), white);
+            for (int r3 = 0; r3 < 4; r3++)
+                fb_fill_rect(x + icon_u(30, size), y + icon_u(30 + r3 * 13, size), icon_u(44, size), th + 1,
+                             lerp_color(APPS[type].color, COL(15, 23, 42), 45));
+            fb_fill_rect(x + icon_u(17, size), y + icon_u(12, size), icon_u(10, size), icon_u(76, size), COL(220, 38, 38));
+            break;
+        }
         default: { /* APP_ABOUT: info glyph */
             draw_circle_outline(cx, cy, icon_u(26, size), white, th + 1);
             fb_fill_circle(cx, cy - icon_u(12, size), th + 1 < 2 ? 2 : th + 1, white);
@@ -557,6 +578,28 @@ static void term_submit(void) {
         g_need_render = 1;
         return;
     }
+    {
+        static const struct { const char *cmd; int app; } APP_CMDS[] = {
+            {"sky-terminal-app", APP_TERMINAL}, {"sky-files", APP_FILES},
+            {"sky-ai-app", APP_SKYAI}, {"sky-paint", APP_PAINT},
+            {"sky-calculator-app", APP_CALC}, {"sky-minesweeper", APP_MINES},
+            {"sky-notes", APP_NOTES}, {"sky-monitor", APP_MONITOR},
+            {"sky-settings", APP_SETTINGS}, {"sky-about", APP_ABOUT}
+        };
+        for (unsigned i = 0; i < sizeof(APP_CMDS) / sizeof(APP_CMDS[0]); i++) {
+            if (first_word_is(cmd, APP_CMDS[i].cmd)) {
+                char m[80];
+                launch_app(APP_CMDS[i].app);
+                kstrcpy(m, "Launching ");
+                kstrcat(m, APPS[APP_CMDS[i].app].name);
+                kstrcat(m, "...");
+                term_append(m);
+                kprint(PROMPT);
+                g_need_render = 1;
+                return;
+            }
+        }
+    }
     terminal_capture_begin();
     shell_execute(cmd);
     term_append_capture(terminal_capture_end());
@@ -658,7 +701,7 @@ static const FEntry FILES_ROOT[] = {
     {"tools",1},{"qemu",1},{"docs",1},{"home",1}
 };
 static const FEntry FILES_KERNEL[] = {{"core",1},{"drivers",1},{"include",1},{"subsystems",1},{"lib",1},{"arch",1},{"Makefile",0},{"linker.ld",0}};
-static const FEntry FILES_APPS[] = {{"sky-terminal-app",1},{"sky-files",1},{"sky-ai-app",1},{"sky-paint",1},{"sky-calculator-app",1},{"sky-settings",1},{"sky-store",1}};
+static const FEntry FILES_APPS[] = {{"sky-terminal-app",1},{"sky-files",1},{"sky-ai-app",1},{"sky-paint",1},{"sky-calculator-app",1},{"sky-minesweeper",1},{"sky-notes",1},{"sky-settings",1},{"sky-store",1}};
 static const FEntry FILES_SKYAI[] = {{"core",1},{"voice",1},{"skills",1},{"nlu",1},{"vision",1},{"privacy",1},{"ui",1},{"sdk",1}};
 static const FEntry FILES_GFX[] = {{"compositor",1},{"themes",1},{"icons",1},{"cursors",1},{"display-manager",1}};
 static const FEntry FILES_SYS[] = {{"core-services",1},{"daemons",1},{"window-manager",1},{"login",1}};
@@ -674,7 +717,7 @@ static const FEntry *files_entries(int *out_n) {
     int n = 6;
     if (files_depth == 0) { e = FILES_ROOT; n = 16; }
     else if (kstrcmp(files_dir, "kernel") == 0) { e = FILES_KERNEL; n = 8; }
-    else if (kstrcmp(files_dir, "native-apps") == 0) { e = FILES_APPS; n = 6; }
+    else if (kstrcmp(files_dir, "native-apps") == 0) { e = FILES_APPS; n = (int)(sizeof(FILES_APPS) / sizeof(FILES_APPS[0])); }
     else if (kstrcmp(files_dir, "sky-ai") == 0) { e = FILES_SKYAI; n = 8; }
     else if (kstrcmp(files_dir, "graphics") == 0) { e = FILES_GFX; n = 5; }
     else if (kstrcmp(files_dir, "system") == 0) { e = FILES_SYS; n = 4; }
@@ -865,6 +908,8 @@ static void ai_submit(void) {
     else if (contains_ci(text, "open settings")) { launch_app(APP_SETTINGS); ai_reply("Opening Settings."); }
     else if (contains_ci(text, "open monitor") || contains_ci(text, "open system monitor")) { launch_app(APP_MONITOR); ai_reply("Opening the System Monitor."); }
     else if (contains_ci(text, "open calculator")) { launch_app(APP_CALC); ai_reply("Opening Calculator."); }
+    else if (contains_ci(text, "open minesweeper") || contains_ci(text, "play minesweeper")) { launch_app(APP_MINES); ai_reply("Opening Minesweeper. Left-click to reveal, right-click to flag!"); }
+    else if (contains_ci(text, "open notes")) { launch_app(APP_NOTES); ai_reply("Opening Notes. Start typing!"); }
     else if (contains_ci(text, "open about")) { launch_app(APP_ABOUT); ai_reply("Opening About Sky OS."); }
     else if (contains_ci(text, "shutdown") || contains_ci(text, "power off")) {
         ai_reply("Shutting down Sky OS. Goodbye!");
@@ -1755,6 +1800,391 @@ static void calc_click(int mx, int my) {
     g_need_render = 1;
 }
 
+static int point_in(int mx, int my, int x, int y, int w, int h); /* defined below */
+
+/* ── Minesweeper ── */
+#define MS_W 9
+#define MS_H 9
+#define MS_N (MS_W * MS_H)
+#define MS_MINES 10
+
+static uint8_t ms_mine[MS_N], ms_open[MS_N], ms_flag[MS_N];
+static int ms_started = 0, ms_over = 0, ms_won = 0;
+static int ms_opened = 0, ms_flags = 0, ms_exploded = -1;
+static uint32_t ms_start_ms = 0, ms_end_ms = 0, ms_rng = 0;
+
+static const uint32_t MS_NUMCOL[9] = {
+    COL(71, 85, 105), COL(59, 130, 246), COL(34, 197, 94), COL(248, 113, 113),
+    COL(129, 140, 248), COL(220, 38, 38), COL(45, 212, 191), COL(226, 232, 240), COL(148, 163, 184)
+};
+
+static void ms_geom(int cx, int cy, int cw, int ch, int *gx, int *gy, int *cell) {
+    int c = (cw - 24) / MS_W;
+    int c2 = (ch - 116) / MS_H;
+    if (c2 < c) c = c2;
+    if (c < 22) c = 22;
+    *cell = c;
+    *gx = cx + (cw - MS_W * c) / 2;
+    *gy = cy + 96;
+}
+
+static int ms_count(int idx) {
+    int x = idx % MS_W, y = idx / MS_W, n = 0;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            int nx = x + dx, ny = y + dy;
+            if (nx >= 0 && nx < MS_W && ny >= 0 && ny < MS_H && ms_mine[ny * MS_W + nx]) n++;
+        }
+    return n;
+}
+
+static void ms_reset(void) {
+    for (int i = 0; i < MS_N; i++) { ms_mine[i] = 0; ms_open[i] = 0; ms_flag[i] = 0; }
+    ms_started = 0; ms_over = 0; ms_won = 0;
+    ms_opened = 0; ms_flags = 0; ms_exploded = -1;
+}
+
+static void ms_place(int safe) {
+    ms_rng = timer_uptime_ms() * 2654435761u ^ 0x9E3779B9u ^ (uint32_t)(safe + 1) * 97u;
+    if (!ms_rng) ms_rng = 0xA5A5A5A5u;
+    int sx = safe % MS_W, sy = safe / MS_W, placed = 0;
+    while (placed < MS_MINES) {
+        ms_rng = ms_rng * 1664525u + 1013904223u;
+        int idx = (int)((ms_rng >> 8) % MS_N);
+        if (ms_mine[idx]) continue;
+        int x = idx % MS_W, y = idx / MS_W;
+        if (x >= sx - 1 && x <= sx + 1 && y >= sy - 1 && y <= sy + 1) continue;
+        ms_mine[idx] = 1;
+        placed++;
+    }
+}
+
+static void ms_reveal(int idx) {
+    uint8_t stack[MS_N];
+    int sp = 0;
+    stack[sp++] = (uint8_t)idx;
+    while (sp > 0) {
+        int cur = stack[--sp];
+        if (ms_open[cur] || ms_flag[cur]) continue;
+        ms_open[cur] = 1;
+        ms_opened++;
+        if (ms_count(cur) == 0) {
+            int x = cur % MS_W, y = cur / MS_W;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (!dx && !dy) continue;
+                    int nx = x + dx, ny = y + dy;
+                    if (nx >= 0 && nx < MS_W && ny >= 0 && ny < MS_H) {
+                        int nidx = ny * MS_W + nx;
+                        if (!ms_open[nidx] && !ms_flag[nidx] && sp < MS_N) stack[sp++] = (uint8_t)nidx;
+                    }
+                }
+        }
+    }
+}
+
+static int ms_cell_at(int mx, int my, int *idx) {
+    Window *w = &g_windows[APP_MINES];
+    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4, ch = w->h - TITLE_H - 2;
+    int gx, gy, cell;
+    ms_geom(cx, cy, cw, ch, &gx, &gy, &cell);
+    int gap = 3;
+    int px = mx - gx, py = my - gy;
+    if (px < 0 || py < 0) return 0;
+    int col = px / (cell + gap), row = py / (cell + gap);
+    if (col >= MS_W || row >= MS_H) return 0;
+    if (px % (cell + gap) >= cell || py % (cell + gap) >= cell) return 0;
+    *idx = row * MS_W + col;
+    return 1;
+}
+
+static void ms_face_rect(int cx, int cy, int cw, int *fx, int *fy) {
+    *fx = cx + cw / 2 - 22;
+    *fy = cy + 23;
+}
+
+static void mines_click(int mx, int my) {
+    Window *w = &g_windows[APP_MINES];
+    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
+    int fx, fy;
+    ms_face_rect(cx, cy, cw, &fx, &fy);
+    if (point_in(mx, my, fx, fy, 44, 44)) { ms_reset(); g_need_render = 1; return; }
+    if (ms_over || my < cy + 84) return;
+    int idx;
+    if (!ms_cell_at(mx, my, &idx)) return;
+    if (ms_flag[idx] || ms_open[idx]) return;
+    if (!ms_started) {
+        ms_place(idx);
+        ms_started = 1;
+        ms_start_ms = timer_uptime_ms();
+    }
+    if (ms_mine[idx]) {
+        ms_open[idx] = 1;
+        ms_opened++;
+        ms_exploded = idx;
+        ms_over = 1;
+        ms_end_ms = timer_uptime_ms();
+    } else {
+        ms_reveal(idx);
+        if (ms_opened >= MS_N - MS_MINES) {
+            ms_won = 1;
+            ms_over = 1;
+            ms_end_ms = timer_uptime_ms();
+        }
+    }
+    g_need_render = 1;
+}
+
+static void mines_flag_click(int mx, int my) {
+    if (ms_over) return;
+    int idx;
+    if (!ms_cell_at(mx, my, &idx)) return;
+    if (ms_open[idx]) return;
+    ms_flag[idx] = !ms_flag[idx];
+    ms_flags += ms_flag[idx] ? 1 : -1;
+    g_need_render = 1;
+}
+
+static void ms_digit3(int x, int y, int v, int scale) {
+    char b[6];
+    if (v < 0) {
+        b[0] = '-';
+        b[1] = (char)('0' + ((-v) / 10) % 10);
+        b[2] = (char)('0' + (-v) % 10);
+        b[3] = '\0';
+    } else {
+        if (v > 999) v = 999;
+        b[0] = (char)('0' + (v / 100) % 10);
+        b[1] = (char)('0' + (v / 10) % 10);
+        b[2] = (char)('0' + v % 10);
+        b[3] = '\0';
+    }
+    fb_draw_text(x, y, b, COL(248, 113, 113), scale);
+}
+
+static void ms_draw_mine(int cx, int cy, int r, uint32_t color) {
+    int t = r / 3; if (t < 2) t = 2;
+    int sp = r + 3;
+    fb_fill_rect(cx - t / 2, cy - sp, t, sp * 2, color);
+    fb_fill_rect(cx - sp, cy - t / 2, sp * 2, t, color);
+    fb_fill_circle(cx, cy, r, color);
+    int gr = r / 3; if (gr < 1) gr = 1;
+    fb_fill_circle(cx - r / 3, cy - r / 3, gr, COL(226, 232, 240));
+}
+
+static void ms_draw_face(int cx, int cy) {
+    fb_fill_circle(cx, cy, 17, COL(250, 204, 21));
+    uint32_t dark = COL(30, 41, 59);
+    if (ms_over && !ms_won) {
+        fb_draw_text(cx - 12, cy - 9, "x", dark, 1);
+        fb_draw_text(cx + 4, cy - 9, "x", dark, 1);
+        fb_fill_rect(cx - 7, cy + 6, 14, 3, dark);
+        fb_fill_rect(cx - 7, cy + 9, 3, 3, dark);
+        fb_fill_rect(cx + 4, cy + 9, 3, 3, dark);
+    } else if (ms_won) {
+        fb_fill_rect(cx - 13, cy - 7, 26, 6, COL(15, 23, 42));
+        fb_fill_rect(cx - 6, cy + 6, 12, 3, dark);
+    } else {
+        fb_fill_circle(cx - 6, cy - 3, 2, dark);
+        fb_fill_circle(cx + 6, cy - 3, 2, dark);
+        fb_fill_rect(cx - 7, cy + 4, 14, 3, dark);
+        fb_fill_rect(cx - 7, cy + 4, 3, 4, dark);
+        fb_fill_rect(cx + 4, cy + 4, 3, 4, dark);
+    }
+}
+
+static void mines_draw(Window *w, int cx, int cy, int cw, int ch) {
+    (void)w;
+    fb_fill_rounded(cx, cy, cw, ch, 10, COL(100, 116, 139));
+    fb_fill_rounded(cx + 12, cy + 10, cw - 24, 70, 12, COL(71, 85, 105));
+    fb_draw_text(cx + 24, cy + 14, "MINES", COL(203, 213, 225), 1);
+    fb_draw_text(cx + cw - 68, cy + 14, "TIME", COL(203, 213, 225), 1);
+    fb_fill_rounded(cx + 20, cy + 31, 66, 38, 8, COL(15, 23, 42));
+    fb_fill_rounded(cx + cw - 86, cy + 31, 66, 38, 8, COL(15, 23, 42));
+    ms_digit3(cx + 29, cy + 34, MS_MINES - ms_flags, 2);
+    int secs = 0;
+    if (ms_started) {
+        uint32_t now = ms_over ? ms_end_ms : timer_uptime_ms();
+        secs = (int)((now - ms_start_ms) / 1000);
+        if (secs > 999) secs = 999;
+    }
+    ms_digit3(cx + cw - 77, cy + 34, secs, 2);
+    int fx, fy;
+    ms_face_rect(cx, cy, cw, &fx, &fy);
+    ms_draw_face(fx + 22, fy + 22);
+    if (ms_over) {
+        const char *msg = ms_won ? "You win! Click the face to play again."
+                                 : "Boom! Click the face to try again.";
+        fb_draw_text(cx + (cw - fb_text_width(msg, 1)) / 2, cy + 82, msg, COL(248, 250, 252), 1);
+    }
+    int gx, gy, cell;
+    ms_geom(cx, cy, cw, ch, &gx, &gy, &cell);
+    int gap = 3;
+    for (int r = 0; r < MS_H; r++)
+        for (int c = 0; c < MS_W; c++) {
+            int idx = r * MS_W + c;
+            int bx = gx + c * (cell + gap), by = gy + r * (cell + gap);
+            if (ms_open[idx]) {
+                uint32_t bgc = (idx == ms_exploded) ? COL(220, 38, 38) : COL(51, 65, 85);
+                fb_fill_rounded(bx, by, cell, cell, 6, bgc);
+                if (ms_mine[idx]) {
+                    ms_draw_mine(bx + cell / 2, by + cell / 2, cell / 4 > 2 ? cell / 4 : 2, COL(15, 23, 42));
+                } else {
+                    int n = ms_count(idx);
+                    if (n > 0) {
+                        char s[2]; s[0] = (char)('0' + n); s[1] = '\0';
+                        fb_draw_text(bx + (cell - 8) / 2, by + (cell - 16) / 2, s, MS_NUMCOL[n], 1);
+                    }
+                }
+            } else {
+                fb_fill_rounded(bx, by, cell, cell, 6, COL(148, 163, 184));
+                fb_fill_rect(bx + 3, by + 3, cell - 6, 3, COL(203, 213, 225));
+                if (ms_flag[idx]) {
+                    fb_fill_rect(bx + cell / 2 - 1, by + cell / 4, 3, cell / 2, COL(30, 41, 59));
+                    for (int i = 0; i < 3; i++) {
+                        int fw = cell * 2 / 5 - i * cell / 12;
+                        if (fw < 3) fw = 3;
+                        fb_fill_rect(bx + cell / 2 + 2, by + cell / 4 + i * (cell / 8 + 1),
+                                     fw, cell / 8 > 0 ? cell / 8 : 1, COL(220, 38, 38));
+                    }
+                } else if (ms_over && !ms_won && ms_mine[idx]) {
+                    ms_draw_mine(bx + cell / 2, by + cell / 2, cell / 4 > 2 ? cell / 4 : 2, COL(15, 23, 42));
+                }
+            }
+        }
+    int hint_y = gy + MS_H * (cell + gap) + 4;
+    if (hint_y < cy + ch - 18) {
+        const char *hint = "Left-click: reveal    Right-click: flag";
+        fb_draw_text(cx + (cw - fb_text_width(hint, 1)) / 2, hint_y, hint, COL(226, 232, 240), 1);
+    }
+}
+
+/* ── Notes ── */
+#define NOTES_MAX 8192
+static char notes_buf[NOTES_MAX];
+static int notes_len = 0;
+static int notes_pos = 0;
+static int notes_scroll = 0;
+static int notes_cols_cache = 48;
+
+static void notes_locate(int pos, int cols, int *line, int *col) {
+    int l = 0, c = 0;
+    if (pos > notes_len) pos = notes_len;
+    for (int i = 0; i < pos; i++) {
+        if (notes_buf[i] == '\n') { l++; c = 0; }
+        else if (++c >= cols) { l++; c = 0; }
+    }
+    *line = l; *col = c;
+}
+
+static int notes_pos_at(int line, int col, int cols) {
+    int l = 0, c = 0;
+    if (line < 0) { line = 0; col = 0; }
+    for (int i = 0; i <= notes_len; i++) {
+        if (l == line && c == col) return i;
+        if (l == line && c < col && (i == notes_len || notes_buf[i] == '\n')) return i;
+        if (i == notes_len) break;
+        if (notes_buf[i] == '\n') { l++; c = 0; }
+        else if (++c >= cols) { l++; c = 0; }
+    }
+    return notes_len;
+}
+
+static void notes_insert(char ch) {
+    if (notes_len >= NOTES_MAX - 1) return;
+    for (int i = notes_len; i > notes_pos; i--) notes_buf[i] = notes_buf[i - 1];
+    notes_buf[notes_pos++] = ch;
+    notes_len++;
+}
+
+static void notes_key(int c) {
+    if (c == KEY_LEFT) { if (notes_pos > 0) notes_pos--; return; }
+    if (c == KEY_RIGHT) { if (notes_pos < notes_len) notes_pos++; return; }
+    if (c == KEY_UP || c == KEY_DOWN) {
+        int line, col;
+        notes_locate(notes_pos, notes_cols_cache, &line, &col);
+        notes_pos = notes_pos_at(line + (c == KEY_UP ? -1 : 1), col, notes_cols_cache);
+        return;
+    }
+    if (c == '\b') {
+        if (notes_pos <= 0) return;
+        for (int i = notes_pos - 1; i < notes_len - 1; i++) notes_buf[i] = notes_buf[i + 1];
+        notes_pos--;
+        notes_len--;
+        return;
+    }
+    if (c == '\n') { notes_insert('\n'); return; }
+    if (c >= 32 && c < 127) notes_insert((char)c);
+}
+
+static void notes_click(int mx, int my) {
+    Window *w = &g_windows[APP_NOTES];
+    int cx = w->x + 2, cy = w->y + TITLE_H, cw = w->w - 4;
+    int cols = (cw - 32) / 8;
+    if (cols < 8) cols = 8;
+    int line = notes_scroll + (my - (cy + 14)) / 18;
+    int col = (mx - (cx + 16)) / 8;
+    if (line < 0) line = 0;
+    if (col < 0) col = 0;
+    notes_pos = notes_pos_at(line, col, cols);
+    g_need_render = 1;
+}
+
+static void notes_draw(Window *w, int cx, int cy, int cw, int ch) {
+    (void)w;
+    fb_fill_rounded(cx, cy, cw, ch, 10, COL(15, 23, 42));
+    int cols = (cw - 32) / 8;
+    if (cols < 8) cols = 8;
+    notes_cols_cache = cols;
+    int rows = (ch - 64) / 18;
+    if (rows < 1) rows = 1;
+    int cur_line, cur_col;
+    notes_locate(notes_pos, cols, &cur_line, &cur_col);
+    if (cur_line < notes_scroll) notes_scroll = cur_line;
+    if (cur_line >= notes_scroll + rows) notes_scroll = cur_line - rows + 1;
+    int total_line, tmp_col;
+    notes_locate(notes_len, cols, &total_line, &tmp_col);
+    if (notes_scroll > total_line) notes_scroll = total_line;
+
+    if (cur_line >= notes_scroll && cur_line < notes_scroll + rows) {
+        int ly = cy + 12 + (cur_line - notes_scroll) * 18;
+        fb_blend_rect(cx + 8, ly - 2, cw - 16, 18, COL(56, 189, 248), 28);
+    }
+    if (notes_len == 0) {
+        fb_draw_text(cx + 16, cy + 14, "Start typing... (arrow keys move, Backspace deletes)", COL(100, 116, 139), 1);
+    } else {
+        int l = 0, c = 0;
+        for (int i = 0; i < notes_len; i++) {
+            char nc = notes_buf[i];
+            if (nc == '\n') { l++; c = 0; continue; }
+            if (l >= notes_scroll && l < notes_scroll + rows)
+                fb_draw_char(cx + 16 + c * 8, cy + 14 + (l - notes_scroll) * 18, nc, COL(226, 232, 240), 1);
+            if (++c >= cols) { l++; c = 0; }
+        }
+    }
+    {
+        int cxp = cx + 16 + cur_col * 8;
+        int cyp = cy + 14 + (cur_line - notes_scroll) * 18;
+        fb_fill_rect(cxp, cyp + 15, 8, 2, COL(56, 189, 248));
+    }
+    int sy = cy + ch - 26;
+    fb_fill_rounded(cx + 6, sy, cw - 12, 20, 8, COL(30, 41, 59));
+    char sb[64];
+    char nb[12];
+    kstrcpy(sb, "Ln ");
+    fmt_u32(nb, (unsigned)(cur_line + 1));
+    kstrcat(sb, nb);
+    kstrcat(sb, ", Col ");
+    fmt_u32(nb, (unsigned)(cur_col + 1));
+    kstrcat(sb, nb);
+    fb_draw_text(cx + 14, sy + 4, sb, COL(148, 163, 184), 1);
+    fmt_u32(nb, (unsigned)notes_len);
+    kstrcpy(sb, nb);
+    kstrcat(sb, " chars - kept in memory");
+    fb_draw_text(cx + cw - 14 - fb_text_width(sb, 1), sy + 4, sb, COL(148, 163, 184), 1);
+}
+
 /* ── app dispatch ── */
 static void app_content_draw(Window *w, int cx, int cy, int cw, int ch) {
     switch (w->type) {
@@ -1765,6 +2195,8 @@ static void app_content_draw(Window *w, int cx, int cy, int cw, int ch) {
         case APP_MONITOR: monitor_draw(w, cx, cy, cw, ch); break;
         case APP_SETTINGS: settings_draw(w, cx, cy, cw, ch); break;
         case APP_CALC: calc_draw(w, cx, cy, cw, ch); break;
+        case APP_MINES: mines_draw(w, cx, cy, cw, ch); break;
+        case APP_NOTES: notes_draw(w, cx, cy, cw, ch); break;
         default: about_draw(w, cx, cy, cw, ch); break;
     }
 }
@@ -1775,6 +2207,8 @@ static void app_content_click(int type, int mx, int my) {
         case APP_SETTINGS: settings_click(mx, my); break;
         case APP_PAINT: paint_click(mx, my); break;
         case APP_CALC: calc_click(mx, my); break;
+        case APP_MINES: mines_click(mx, my); break;
+        case APP_NOTES: notes_click(mx, my); break;
         default: break;
     }
 }
@@ -1871,8 +2305,9 @@ static void draw_wallpaper(void) {
 }
 
 static void icon_rect(int i, int *x, int *y) {
-    *x = 22;
-    *y = 20 + i * 84;
+    int per = 8; /* icons per column; extra apps flow into a second column */
+    *x = 22 + (i / per) * 76;
+    *y = 20 + (i % per) * 84;
 }
 
 static void clock_string(char *dst, int with_date);
@@ -1924,7 +2359,7 @@ static void draw_desktop_icons(void) {
     for (int i = 0; i < APP_COUNT; i++) {
         int x, y;
         icon_rect(i, &x, &y);
-        if (y + 80 > g_fh - TASKBAR_H) break;
+        if (y + 80 > g_fh - TASKBAR_H) continue;
         if (i == hover_icon) fb_fill_rounded(x - 6, y - 6, 68, 68, 16, g_accent);
         draw_soft_shadow(x - 3, y - 3, 56, 56, 13);
         draw_app_icon_tile(x, y, 56, i);
@@ -2081,7 +2516,7 @@ static int app_matches_query(int i) {
 
 static void start_menu_rect(int *x, int *y, int *w, int *h) {
     *w = 288;
-    *h = 384;   /* room for APP_COUNT rows + footer */
+    *h = 56 + APP_COUNT * 36 + 44;   /* header + rows + footer */
     *x = 12;
     *y = g_fh - TASKBAR_H - *h - 8;
 }
@@ -2238,6 +2673,51 @@ static void draw_calendar(void) {
     }
 }
 
+/* ── desktop context menu (right-click) ── */
+static int ctx_open = 0, ctx_x = 0, ctx_y = 0;
+#define CTX_W 224
+#define CTX_ITEM_H 30
+#define CTX_N 5
+static const char *CTX_ITEMS[CTX_N] = {
+    "Next wallpaper theme", "Terminal", "Calculator", "Minesweeper", "About Sky OS"
+};
+
+static void ctx_rect(int *x, int *y, int *w, int *h) {
+    *w = CTX_W;
+    *h = CTX_N * CTX_ITEM_H + 16;
+    *x = ctx_x;
+    *y = ctx_y;
+    if (*x + *w > g_fw - 8) *x = g_fw - 8 - *w;
+    if (*x < 8) *x = 8;
+    if (*y + *h > g_fh - TASKBAR_H - 8) *y = g_fh - TASKBAR_H - 8 - *h;
+    if (*y < 8) *y = 8;
+}
+
+static void ctx_action(int idx) {
+    switch (idx) {
+        case 0: theme_idx = (theme_idx + 1) % (int)(sizeof(THEMES) / sizeof(THEMES[0])); break;
+        case 1: launch_app(APP_TERMINAL); break;
+        case 2: launch_app(APP_CALC); break;
+        case 3: launch_app(APP_MINES); break;
+        default: launch_app(APP_ABOUT); break;
+    }
+    g_need_render = 1;
+}
+
+static void draw_context_menu(void) {
+    int x, y, w, h;
+    ctx_rect(&x, &y, &w, &h);
+    draw_soft_shadow(x, y, w, h, 14);
+    fb_blend_rounded(x, y, w, h, 14, COL(2, 6, 23), 200);
+    for (int i = 0; i < CTX_N; i++) {
+        int iy = y + 8 + i * CTX_ITEM_H;
+        fb_fill_rounded(x + 10, iy + 9, 10, 10, 3, g_accent);
+        fb_draw_text(x + 30, iy + 7, CTX_ITEMS[i], COL(226, 232, 240), 1);
+    }
+}
+
+static void handle_mouse_right(int mx, int my); /* fwd: defined after handle_mouse_press */
+
 static void render_scene(void) {
     cursor_shown = 0; /* scene overwrites whatever was under the cursor */
     draw_wallpaper();
@@ -2258,6 +2738,7 @@ static void render_scene(void) {
         if (alpha > 0) fb_blend_rounded(aw->x, aw->y, aw->w, aw->h, 12, COL(2, 6, 23), alpha);
     }
     if (g_start_open) draw_start_menu();
+    if (ctx_open) draw_context_menu();
     draw_taskbar();
 }
 
@@ -2273,9 +2754,15 @@ static void snap_window(Window *w, int side) {
     if (!w->snapped) {
         w->sx = w->x; w->sy = w->y; w->sw = w->w; w->sh = w->h;
     }
-    if (side == 1) { w->x = 0; w->w = g_fw / 2; }
-    else { w->x = g_fw / 2; w->w = g_fw - g_fw / 2; }
-    w->y = 0; w->h = g_fh - TASKBAR_H;
+    int H = g_fh - TASKBAR_H;
+    switch (side) {
+        case 1: w->x = 0; w->y = 0; w->w = g_fw / 2; w->h = H; break;
+        case 2: w->x = g_fw / 2; w->y = 0; w->w = g_fw - g_fw / 2; w->h = H; break;
+        case 3: w->x = 0; w->y = 0; w->w = g_fw / 2; w->h = H / 2; break;
+        case 4: w->x = g_fw / 2; w->y = 0; w->w = g_fw - g_fw / 2; w->h = H / 2; break;
+        case 5: w->x = 0; w->y = H / 2; w->w = g_fw / 2; w->h = H - H / 2; break;
+        default: w->x = g_fw / 2; w->y = H / 2; w->w = g_fw - g_fw / 2; w->h = H - H / 2; break;
+    }
     w->snapped = side;
     g_need_render = 1;
 }
@@ -2345,6 +2832,19 @@ static void handle_mouse_press(int mx, int my) {
             }
             return; /* clicked panel padding: ignore */
         }
+    }
+
+    if (ctx_open) {
+        int cx2, cy2, cw2, ch2;
+        ctx_rect(&cx2, &cy2, &cw2, &ch2);
+        if (point_in(mx, my, cx2, cy2, cw2, ch2)) {
+            int idx = (my - cy2 - 8) / 30;
+            ctx_open = 0;
+            if (idx >= 0 && idx < CTX_N) ctx_action(idx);
+            return;
+        }
+        ctx_open = 0;
+        g_need_render = 1;
     }
 
     /* taskbar */
@@ -2443,16 +2943,38 @@ static void handle_mouse_press(int mx, int my) {
     }
 }
 
+static void handle_mouse_right(int mx, int my) {
+    if (g_start_open) { g_start_open = 0; g_need_render = 1; }
+    if (ctx_open) { ctx_open = 0; g_need_render = 1; return; }
+    for (int zi = g_zcount - 1; zi >= 0; zi--) {
+        int t = g_zorder[zi];
+        Window *w = &g_windows[t];
+        if (!w->used || w->minimized) continue;
+        if (!point_in(mx, my, w->x, w->y, w->w, w->h)) continue;
+        if (focused_type() != t) { bring_to_front(t); g_need_render = 1; }
+        if (t == APP_MINES) mines_flag_click(mx, my);
+        return;
+    }
+    if (my >= g_fh - TASKBAR_H) return;
+    ctx_x = mx;
+    ctx_y = my;
+    ctx_open = 1;
+    g_need_render = 1;
+}
+
 /* ── keyboard dispatch ── */
 static void dispatch_key(int c) {
     if (c == KEY_ESC) {
         if (g_start_open) { g_start_open = 0; g_need_render = 1; }
         if (cal_open) { cal_open = 0; g_need_render = 1; }
+        if (ctx_open) { ctx_open = 0; g_need_render = 1; }
         return;
     }
-    if ((c == KEY_UP || c == KEY_DOWN) && !g_start_open) {
-        if (focused_type() == APP_TERMINAL)
+    if ((c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT) && !g_start_open) {
+        int ft = focused_type();
+        if (ft == APP_TERMINAL && (c == KEY_UP || c == KEY_DOWN))
             term_history_recall(c == KEY_UP ? -1 : 1, 0);
+        else if (ft == APP_NOTES) { notes_key(c); g_need_render = 1; }
         return;
     }
     if (c == KEY_ENTER) c = '\n';
@@ -2489,6 +3011,7 @@ static void dispatch_key(int c) {
     if (t == APP_TERMINAL) term_feed_char(c, 0);
     else if (t == APP_SKYAI) ai_feed_char(c);
     else if (t == APP_CALC) { calc_key((char)c); g_need_render = 1; }
+    else if (t == APP_NOTES) { notes_key(c); g_need_render = 1; }
     /* other apps: keyboard reserved (paint/monitor/settings/about) */
 }
 
@@ -2701,6 +3224,10 @@ void gui_run(void) {
             handle_mouse_press(mx, my);
             cpu_activity = 1;
         }
+        if ((mb & MOUSE_RIGHT) && !(prev_b & MOUSE_RIGHT)) {
+            handle_mouse_right(mx, my);
+            cpu_activity = 1;
+        }
         if (mb & MOUSE_LEFT) {
             if (drag_type >= 0) {
                 Window *w = &g_windows[drag_type];
@@ -2718,14 +3245,17 @@ void gui_run(void) {
             }
             cpu_activity = 1;
         } else {
-            /* dropping a drag at the very top edge maximizes the window;
-             * at the left/right edges it snaps to that half */
-            if (drag_type >= 0 && my <= 3 && !g_windows[drag_type].maximized) {
-                toggle_maximize(&g_windows[drag_type]);
-                g_need_render = 1;
-            } else if (drag_type >= 0 && !g_windows[drag_type].maximized) {
+            /* dropping a drag: corners snap to quarters, the top edge
+             * maximizes, and the left/right edges snap to halves */
+            if (drag_type >= 0 && !g_windows[drag_type].maximized) {
                 Window *dw = &g_windows[drag_type];
-                if (mx <= 8 || dw->x <= 0) snap_window(dw, 1);
+                int H = g_fh - TASKBAR_H;
+                if (mx <= 10 && my <= 10) snap_window(dw, 3);
+                else if (mx >= g_fw - 11 && my <= 10) snap_window(dw, 4);
+                else if (mx <= 10 && my >= H - 26) snap_window(dw, 5);
+                else if (mx >= g_fw - 11 && my >= H - 26) snap_window(dw, 6);
+                else if (my <= 3) { toggle_maximize(dw); g_need_render = 1; }
+                else if (mx <= 8 || dw->x <= 0) snap_window(dw, 1);
                 else if (mx >= g_fw - 9 || dw->x + dw->w >= g_fw) snap_window(dw, 2);
             }
             drag_type = -1;
