@@ -167,9 +167,9 @@ def probe_guest():
         mon_out += _monitor_cmd(mon, b"info status")
         mon_out += _monitor_cmd(mon, b"info registers")
         vga_file = ROOT / "build" / "qemu-vga.bin"
-        mon_out += _monitor_cmd(mon, f"pmemsave 0xb8000 4000 {vga_file}".encode())
+        mon_out += _monitor_cmd(mon, f'pmemsave 0xb8000 4000 "{vga_file}"'.encode())
         kern_file = ROOT / "build" / "qemu-guestkernel.bin"
-        mon_out += _monitor_cmd(mon, f"pmemsave 0x10000 70000 {kern_file}".encode())
+        mon_out += _monitor_cmd(mon, f'pmemsave 0x10000 70000 "{kern_file}"'.encode())
         mon.close()
         if vga_file.exists():
             raw = vga_file.read_bytes()
@@ -317,6 +317,10 @@ def main():
         annotate("QemuVgaTextB64", vga_text.encode()[:3000])
         annotate("QemuLoadReportB64", load_report.encode())
         annotate("QemuDebugHeadB64", DEBUG_LOG.read_bytes()[:3000] if DEBUG_LOG.exists() else b"")
+        if DEBUG_LOG.exists():
+            dbg = DEBUG_LOG.read_bytes().decode("utf-8", "replace").splitlines()
+            exc = [ln for ln in dbg if "check_exception" in ln or "Triple fault" in ln][:20]
+            annotate("QemuExceptionsB64", "\n".join(exc).encode())
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
