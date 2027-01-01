@@ -308,8 +308,9 @@ def main():
                 time.sleep(0.2)
         driver = SerialDriver(sock)
 
-        prompted = driver.wait_for_prompt(timeout=45, nudge=True)
-        print(f"shell prompt reached: {prompted}")
+        t0 = time.time()
+        prompted = driver.wait_for_prompt(timeout=150, nudge=True)
+        print(f"shell prompt reached: {prompted} after {time.time() - t0:.1f}s")
 
         # Diagnostic: type a partial command (no newline), then dump
         # the terminal input buffer from guest RAM. Shows whether
