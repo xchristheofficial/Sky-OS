@@ -135,24 +135,23 @@ def xp_bytes(mon, addr, count):
 
 
 def probe_term_input():
-    """Dump the GUI terminal's input buffer + length from guest RAM.
-    Distinguishes UART-reception loss from downstream line handling."""
+    """Raw xp dump of guest RAM covering term_input_len + term_input
+    (contiguous BSS). Returned unparsed so parser artefacts cannot
+    masquerade as guest memory."""
     try:
         elf = ROOT / "build" / "kernel" / "sky-kernel.elf"
         nm = subprocess.run(["nm", str(elf)], capture_output=True, text=True, timeout=10).stdout
-        syms = {}
+        addr = None
         for ln in nm.splitlines():
             parts = ln.split()
-            if len(parts) == 3 and parts[2] in ("term_input", "term_input_len"):
-                syms[parts[2]] = int(parts[0], 16)
+            if len(parts) == 3 and parts[2] == "term_input_len":
+                addr = int(parts[0], 16)
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.settimeout(2)
         mon.connect(str(MON_SOCK))
-        buf = xp_bytes(mon, syms["term_input"], 32)
-        ln_raw = xp_bytes(mon, syms["term_input_len"], 4)
+        dump = _monitor_cmd(mon, f"xp /96bx 0x{addr:x}".encode())
         mon.close()
-        return b"term_input=%r term_input_len=%d" % (
-            buf.split(b"\x00")[0], int.from_bytes(ln_raw.ljust(4, b"\x00")[:4], "little"))
+        return dump
     except Exception as exc:
         return f"term probe failed: {exc}".encode()
 
@@ -296,11 +295,14 @@ def main():
         # printable RX bytes reach term_input at all.
         term_probe = b""
         if prompted:
+            base_probe = probe_term_input()
+            print(f"term probe baseline: {base_probe!r}")
             driver.send("help")
             time.sleep(2)
             driver._pump(0.5)
             term_probe = probe_term_input()
-            print(f"term probe: {term_probe!r}")
+            print(f"term probe after help: {term_probe!r}")
+            term_probe = b"BASELINE:\n" + base_probe + b"\nAFTER-HELP:\n" + term_probe
             driver.send("\n")
             time.sleep(1)
             driver._pump(0.5)
