@@ -13,6 +13,7 @@
 
 static int g_shift = 0;
 static int g_caps = 0;
+static int g_ctrl = 0;
 static int g_extended = 0;
 
 /* Index = scancode (make code). 0 = unmapped/special. */
@@ -40,6 +41,7 @@ void keyboard_init(void) {
      * driver in kernel/core/interrupts/.) */
     g_shift = 0;
     g_caps = 0;
+    g_ctrl = 0;
     g_extended = 0;
 }
 
@@ -70,6 +72,10 @@ int keyboard_getc(void) {
         g_shift = released ? 0 : 1;
         return 0;
     }
+    if (code == 0x1D) {                  /* L/Ctrl */
+        g_ctrl = released ? 0 : 1;
+        return 0;
+    }
     if (released) return 0;                              /* ignore key-up */
     if (code == 0x3A) { g_caps = !g_caps; return 0; }    /* caps lock */
 
@@ -80,6 +86,13 @@ int keyboard_getc(void) {
     if (code == 0x01) return KEY_ESC;
     if (code == 0x0E) return KEY_BACKSPACE;
     if (code == 0x1C) return KEY_ENTER;
+    if (g_ctrl) {
+        char b = scancode_map[code];
+        if (b == 'c') return KEY_CTRL_C;
+        if (b == 'v') return KEY_CTRL_V;
+        if (b == 'x') return KEY_CTRL_X;
+        return 0;
+    }
     return (unsigned char)c;
 }
 

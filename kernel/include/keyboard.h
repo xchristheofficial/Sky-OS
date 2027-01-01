@@ -19,5 +19,8 @@ char keyboard_getchar(void);
 #define KEY_DOWN    (-5)
 #define KEY_LEFT    (-6)
 #define KEY_RIGHT   (-7)
+#define KEY_CTRL_C  (-8)
+#define KEY_CTRL_V  (-9)
+#define KEY_CTRL_X  (-10)
 
 #endif /* SKY_KEYBOARD_H */
