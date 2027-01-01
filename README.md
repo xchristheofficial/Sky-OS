@@ -44,15 +44,18 @@ with multi-stop gradient skies, soft nebula glows, a cratered moon, scattered
 stars and layered ridge silhouettes; a glass desktop clock widget with live
 time, date and uptime; gradient window chrome with tracked-caps titles, soft
 feathered shadows and glossy window buttons; hand-drawn app icon artwork
-(terminal prompt, folder, AI sparkle, paint palette, calculator keypad, pulse graph, gear, info);
+(terminal prompt, folder, AI sparkle, paint palette, calculator keypad, mine, notepad, pulse graph, gear, info);
 a glass start menu and taskbar with gradient Sky button and system tray; and
 polished app surfaces — chat bubbles in Sky AI, row cards in Files, a gloss
 palette in Paint, a grid-lined graph panel in Monitor, gradient theme cards
-in Settings, a dark-display keypad in Calculator, and a sparkle-logo splash screen.
-Windows snap to the left/right screen half when dragged to an edge (drag a snapped
-window's titlebar to pull it free), double-clicking a titlebar maximizes/restores,
-the clock widget opens a calendar popup, and the Terminal recalls previous commands
-with the ↑/↓ arrow keys.
+in Settings, a dark-display keypad in Calculator, a numbered mine grid with LED counters
+in Minesweeper, a lined editor page in Notes, and a sparkle-logo splash screen.
+Windows snap to a screen half when dragged to an edge, or to a quarter when dragged
+to a corner (drag a snapped window's titlebar to pull it free); double-clicking a
+titlebar maximizes/restores; the clock widget opens a calendar popup; right-clicking
+the desktop opens a context menu (wallpaper themes, quick app launch); and the
+Terminal recalls previous commands with the ↑/↓ arrow keys and launches apps with
+`sky-*-app` commands.
 
 ## 🗂️ Folder structure — thousands tracked, 100,000+ generated
 
