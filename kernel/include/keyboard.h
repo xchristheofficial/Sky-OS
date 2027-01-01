@@ -24,5 +24,6 @@ char keyboard_getchar(void);
 #define KEY_CTRL_X  (-10)
 #define KEY_CTRL_F  (-11)
 #define KEY_CTRL_Z  (-12)
+#define KEY_CTRL_Y  (-13)
 
 #endif /* SKY_KEYBOARD_H */

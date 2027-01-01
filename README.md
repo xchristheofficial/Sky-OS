@@ -49,15 +49,15 @@ coverage font (tools/generate_aa_font.py); hand-drawn app icon artwork
 frosted-glass start menu, calendar and context menus plus an acrylic
 taskbar, with gradient Sky button and system tray; and
 polished app surfaces — chat bubbles in Sky AI, row cards in Files, a gloss
-palette, bucket-fill and Line/Rect/Ellipse shape tools (with live preview) plus single-stroke Undo (button or Ctrl+Z) in Paint, a grid-lined graph panel in Monitor, gradient theme cards
-in Settings, a dark-display keypad in Calculator (STD/SCI modes with sqrt, x^2, 1/x, pi, e, Ans and sin/cos/tan with a DEG/RAD toggle), a numbered mine grid with LED counters
+palette, bucket-fill and Line/Rect/Ellipse shape tools (with live preview) plus multi-level Undo/Redo (buttons or Ctrl+Z/Ctrl+Y) and a right-click eyedropper in Paint, a grid-lined graph panel in Monitor, gradient theme cards
+in Settings, a dark-display keypad in Calculator (STD/SCI modes with sqrt, x^2, 1/x, pi, e, Ans and sin/cos/tan with a DEG/RAD toggle, plus MC/MR/MS/M+/M- memory keys), a numbered mine grid with LED counters
 in Minesweeper, a lined editor page in Notes, a stopwatch, countdown timer and alarm clock in Clock (rings with a flashing readout until dismissed or snoozed), app cards in Sky Store, and a sparkle-logo splash screen.
 Windows show a translucent snap preview while dragged toward an edge,
 then snap to a screen half on release (or to a quarter at a corner) (drag a snapped window's titlebar to pull it free); drag a window's right or bottom edge (or its corner) to resize it, with per-app minimum sizes; double-clicking a
 titlebar maximizes/restores; the clock widget opens a calendar popup; right-clicking
 the desktop opens a context menu (wallpaper themes, quick app launch); and the
 Terminal recalls previous commands with the ↑/↓ arrow keys, completes command names with Tab, cycles wallpaper themes with `theme`, toggles frosted glass with `glass`, and launches apps with
-`sky-*-app` commands, lists them all with `apps`, and opens any app by name with `open <app>` and closes one with `close <app>`. Files creates, renames and deletes your own folders and files (built-in entries are protected), right-clicking a titlebar offers Minimize/Maximize/Close, and Ctrl+C/X/V copy, cut and paste in Notes (with drag-to-select text), the Terminal and Sky AI. Deleted files land in the Trash (restore or empty it from the pill in Files), you can drag to select Terminal output and copy it anywhere, Ctrl+F finds text in Notes, and the new Sky Store app (also reached from the sky-store folder in Files) downloads featured apps with a progress readout - OPEN then launches the ones backed by real apps (Sky Paint+, Todo Sky, Pixel Quest).
+`sky-*-app` commands, lists them all with `apps`, and opens any app by name with `open <app>` and closes one with `close <app>`; `ps` lists open windows and `theme <name>` jumps straight to a wallpaper. Files filters entries live as you type, creates, renames and deletes your own folders and files (built-in entries are protected), right-clicking a titlebar offers Minimize/Maximize/Close, and Ctrl+C/X/V copy, cut and paste in Notes (with drag-to-select text), the Terminal and Sky AI. Deleted files land in the Trash (restore or empty it from the pill in Files), you can drag to select Terminal output and copy it anywhere, Ctrl+F finds text in Notes, and the new Sky Store app (also reached from the sky-store folder in Files) downloads featured apps with a progress readout - OPEN then launches the ones backed by real apps (Sky Paint+, Todo Sky, Pixel Quest).
 
 ## 🗂️ Folder structure — thousands tracked, 100,000+ generated
 
@@ -124,7 +124,7 @@ voice (speech-to-text, text-to-speech, “Hey Sky” wake word), routines,
 on-device privacy modes and a plugin SDK for third-party skills.
 
 Current native status: the **Sky AI app ships in the desktop** — chat with
-it by typing (or use the Sky Shell's `sky-ai` command): it opens apps (any plain "open <app>" or "close <app>" works, e.g. "open notes"),
+it by typing (or use the Sky Shell's `sky-ai` command): it opens apps (any plain "open <app>" or "close <app>" works, e.g. "open notes"), rolls dice on request, sets themes by name ("set theme sunset") and tidies up with "close all",
 tells the time, shows system info and can run shell commands (`run ls`),
 all through the same kernel APIs. Voice I/O (STT/TTS/wake-word) is the
 next milestone, binding to the native audio server. Specification &
