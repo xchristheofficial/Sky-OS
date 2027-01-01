@@ -122,6 +122,8 @@ class SerialDriver:
 
 
 def annotate(title, payload_bytes):
+    if not payload_bytes:
+        return
     enc = base64.b64encode(payload_bytes).decode()
     print(f"::error title={title}::{enc}")
 
@@ -157,6 +159,8 @@ def main():
     )
 
     driver = None
+    powered_off = False
+    driver_error = ""
     try:
         # wait=on: QEMU holds the guest at reset until we connect, so
         # no early boot output can be missed.
@@ -227,8 +231,13 @@ def main():
     if fail:
         print("QEMU BOOT TEST: FAIL — see log above.", file=sys.stderr)
         raw = transcript.encode()
+        annotate("QemuSerialSize", str(len(raw)).encode())
+        annotate("QemuDriverErrorB64", driver_error.encode())
         annotate("QemuSerialLogHeadB64", raw[:2000])
         annotate("QemuSerialLogTailB64", raw[-3000:])
+        err_f.close()
+        annotate("QemuStderrTailB64", ERR_LOG.read_bytes()[-2000:] if ERR_LOG.exists() else b"")
+        annotate("QemuDebugTailB64", DEBUG_LOG.read_bytes()[-3000:] if DEBUG_LOG.exists() else b"")
     else:
         print("QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial.")
     return fail
