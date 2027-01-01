@@ -413,7 +413,7 @@ def main():
         # NOTE: GitHub keeps only the first ~10 titled annotations per
         # check run — emit the most valuable diagnostics first.
         annotate("QemuTermProbeB64", term_probe[-2500:])
-        annotate("QemuMonitorB64", monitor_info[-3000:])
+        annotate("QemuMonitorB64", monitor_info[:2500])
         annotate("QemuVgaTextB64", vga_text.encode()[:3000])
         if DEBUG_LOG.exists():
             dbg = DEBUG_LOG.read_bytes().decode("utf-8", "replace").splitlines()
