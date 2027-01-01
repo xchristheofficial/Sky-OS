@@ -21,6 +21,7 @@ Exit code 0 = booted, signed in, shell answered, shutdown powered off.
 
 import base64
 import os
+import re
 import select
 import shutil
 import socket
@@ -168,24 +169,30 @@ def probe_guest():
         mon_out += _monitor_cmd(mon, b"info registers")
         vga_file = ROOT / "build" / "qemu-vga.bin"
         mon_out += _monitor_cmd(mon, f'pmemsave 0xb8000 4000 "{vga_file}"'.encode())
-        kern_file = ROOT / "build" / "qemu-guestkernel.bin"
-        mon_out += _monitor_cmd(mon, f'pmemsave 0x10000 70000 "{kern_file}"'.encode())
         mon.close()
         if vga_file.exists():
             raw = vga_file.read_bytes()
             chars = raw[0::2]
             vga_text = "".join(chr(c) if 32 <= c < 127 else " " for c in chars)
+        # Compare guest RAM against the built kernel binary at the load
+        # base and around stage-1's 64 KiB segment-wrap boundary, via
+        # monitor xp dumps (no host files involved).
         kern_bin = ROOT / "build" / "kernel" / "sky-kernel.bin"
-        if kern_file.exists() and kern_bin.exists():
-            guest = kern_file.read_bytes()
+        if kern_bin.exists():
             expect = kern_bin.read_bytes()
-            if guest[:len(expect)] == expect:
-                load_report = f"kernel image at 0x10000 matches build ({len(expect)} bytes)"
-            else:
-                off = next((i for i in range(min(len(guest), len(expect)))
-                            if guest[i] != expect[i]), -1)
-                load_report = (f"kernel image MISMATCH at offset {off}: "
-                               f"guest={guest[off:off+8].hex()} build={expect[off:off+8].hex()}")
+            regions = [(0x10000, 0), (0x1FE00, 0xFE00), (0x20000, 0x10000)]
+            parts = []
+            mon2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            mon2.settimeout(2)
+            mon2.connect(str(MON_SOCK))
+            for addr, off in regions:
+                dump = _monitor_cmd(mon2, f"xp /48bx 0x{addr:x}".encode())
+                mon_out += dump
+                got = bytes(int(h, 16) for h in
+                            re.findall(r"0x([0-9a-fA-F]{2})\b", dump.decode("utf-8", "replace")))
+                parts.append(f"@{off:#x}:{'OK' if got == expect[off:off+48] else 'DIFF guest=' + got[:8].hex() + ' build=' + expect[off:off+8].hex()}")
+            mon2.close()
+            load_report = " ".join(parts)
     except OSError as exc:
         mon_out += f"\nmonitor probe failed: {exc}".encode()
     return bytes(mon_out), vga_text, load_report
