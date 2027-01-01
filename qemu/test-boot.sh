@@ -4,7 +4,7 @@
 # Boots build/sky.img with NO display, pipes Sky Shell commands into
 # the serial console (COM1), captures everything the kernel prints,
 # and asserts on the log:
-#   banner -> boot log -> help -> echo -> uptime -> skyfetch -> date
+#   banner -> boot log -> login sign-in -> help -> echo -> uptime -> ...
 #
 #   ./qemu/test-boot.sh            # uses system qemu-system-x86_64/i386
 #   QEMU_BIN=/path/to/qemu-system-x86_64 ./qemu/test-boot.sh
@@ -36,17 +36,23 @@ echo "Booting Sky OS headlessly in QEMU ($QEMU_BIN)..."
 echo "Serial log -> $LOG"
 
 # Feed commands with pauses so each line is echoed & executed before
-# the next arrives (the shell polls serial between prints).
+# the next arrives (the GUI polls serial between renders). The first
+# Enters sign in at the GUI login greeter — one lands after the splash
+# regardless of boot speed, and any extras just re-prompt the shell —
+# so `help` reaches the shell instead of being eaten as a password.
 (
+  sleep 3; printf '\n'
+  sleep 1; printf '\n'
+  sleep 1; printf '\n'
   sleep 2; printf 'help\n'
-  sleep 1; printf 'echo Sky AI ready\n'
-  sleep 1; printf 'uptime\n'
-  sleep 1; printf 'skyfetch\n'
-  sleep 1; printf 'date\n'
-  sleep 1; printf 'ls\n'
-  sleep 1; printf 'shutdown\n'
+  sleep 2; printf 'echo Sky AI ready\n'
+  sleep 2; printf 'uptime\n'
+  sleep 2; printf 'skyfetch\n'
+  sleep 2; printf 'date\n'
+  sleep 2; printf 'ls\n'
+  sleep 2; printf 'shutdown\n'
   sleep 3
-) | timeout 30 "$QEMU_BIN" \
+) | timeout 60 "$QEMU_BIN" \
   -machine pc -cpu qemu32 -m 64M \
   -drive file="$IMG",format=raw,if=floppy \
   -boot order=a -display none -serial stdio -monitor none \

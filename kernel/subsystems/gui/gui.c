@@ -2143,7 +2143,9 @@ static void login_run(void) {
         for (int guard = 0; guard < 64; guard++) {
             int sc = serial_getc();
             if (sc < 0) break;
-            if (sc == '\n' || sc == '\r') done = 1;
+            /* stop at the newline: anything queued behind it belongs
+             * to the shell, not the password */
+            if (sc == '\n' || sc == '\r') { done = 1; break; }
         }
         if (done) break;
         uint32_t sec = timer_uptime_s();
