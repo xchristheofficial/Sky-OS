@@ -135,24 +135,42 @@ def xp_bytes(mon, addr, count):
 
 
 def probe_term_input():
-    """Raw xp dump of guest RAM covering term_input_len + term_input
-    (contiguous BSS). Returned unparsed so parser artefacts cannot
-    masquerade as guest memory."""
+    """Compact hex snapshot of the guest: nm symbol values plus RAM at
+    the entry (0x10000 — is _start really there, and what are its BSS
+    zeroing immediates?), at __bss_start (did zeroing run?) and at
+    term_input_len. Parsed hex only, so monitor echo cannot pollute it."""
     try:
         elf = ROOT / "build" / "kernel" / "sky-kernel.elf"
         nm = subprocess.run(["nm", str(elf)], capture_output=True, text=True, timeout=10).stdout
-        addr = None
+        syms = {}
         for ln in nm.splitlines():
             parts = ln.split()
-            if len(parts) == 3 and parts[2] == "term_input_len":
-                addr = int(parts[0], 16)
+            if len(parts) == 3:
+                try:
+                    syms[parts[2]] = int(parts[0], 16)
+                except ValueError:
+                    pass
         mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         mon.settimeout(2)
         mon.connect(str(MON_SOCK))
         _drain_prompt(mon)
-        dump = _monitor_cmd(mon, f"xp /96bx 0x{addr:x}".encode())
+
+        def dump(addr, n):
+            return xp_bytes(mon, addr, n).hex()
+
+        def fmt(name):
+            return f"{name}=0x{syms.get(name, 0):x}"
+
+        report = (
+            "symbols " + " ".join(fmt(s) for s in (
+                "_start", "__bss_start", "__bss_end", "stack_top",
+                "term_input_len", "term_input", "term_lines", "kernel_main")) + "\n"
+            f"@0x10000={dump(0x10000, 64)}\n"
+            f"@bss_start={dump(syms.get('__bss_start', 0), 32)}\n"
+            f"@term_input_len={dump(syms.get('term_input_len', 0), 96)}\n"
+        )
         mon.close()
-        return dump
+        return report.encode()
     except Exception as exc:
         return f"term probe failed: {exc}".encode()
 
