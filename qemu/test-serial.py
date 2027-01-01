@@ -27,13 +27,16 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IMG = ROOT / "build" / "sky.img"
 LOG = ROOT / "build" / "qemu-test.log"
 ERR_LOG = ROOT / "build" / "qemu-stderr.log"
+DEBUG_LOG = ROOT / "build" / "qemu-debug.log"
 SOCK = ROOT / "build" / "qemu-serial.sock"
+MON_SOCK = ROOT / "build" / "qemu-monitor.sock"
 PROMPT = "sky@skyos:~$ "
 
 COMMANDS = [
