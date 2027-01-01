@@ -152,10 +152,17 @@ static void machine_reboot(void) {
 
 static void machine_shutdown(void) {
     kprint("Shutting down. Goodbye from Sky OS.\n");
-    timer_sleep_ms(200);
-    outw(0xB004, 0x2000);      /* QEMU/Bochs (ich9) power-off port */
+    /* PM1a_CNT: SLP_EN (bit 13) | SLP_TYP=7 (S5) << 10. QEMU's PIIX4/
+     * ICH9 PM models ignore SLP_EN alone (typ 0 = S0, a no-op), so the
+     * value must be 0x3C00, not 0x2000. Try every known power-off
+     * port/encoding: writes to absent ports are harmlessly ignored.
+     * (No farewell sleep first: nothing may delay the port writes.) */
+    outw(0xB004, 0x3C00);      /* QEMU pc (PIIX4 PM1a_CNT) */
+    outw(0x604, 0x3C00);       /* Q35/ICH9 PM1a_CNT */
+    outw(0x4004, 0x3C00);      /* alternate ICH9 PM base */
+    outw(0xB004, 0x2000);      /* older QEMU accepted SLP_EN alone */
+    outw(0x604, 0x2000);
     outw(0x8900, 0x3400);      /* older Bochs shutdown port */
-    outw(0x604, 0x2000);       /* Q35 fast shutdown register */
     for (;;) cpu_halt();
 }
 

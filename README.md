@@ -36,6 +36,20 @@ emulation with a VBE framebuffer: windows open/drag/minimize/maximize/close,
 the Terminal app executes shell commands, Sky AI launches apps from chat,
 and Paint draws mouse strokes into its canvas buffer.
 
+![Sky OS desktop — Aurora theme](docs/desktop.png)
+
+The desktop has a complete visual system, all drawn by the kernel's own
+software rasterizer: four wallpaper themes (Aurora, Ocean, Sunset, Graphite)
+with multi-stop gradient skies, soft nebula glows, a cratered moon, scattered
+stars and layered ridge silhouettes; a glass desktop clock widget with live
+time, date and uptime; gradient window chrome with tracked-caps titles, soft
+feathered shadows and glossy window buttons; hand-drawn app icon artwork
+(terminal prompt, folder, AI sparkle, paint palette, pulse graph, gear, info);
+a glass start menu and taskbar with gradient Sky button and system tray; and
+polished app surfaces — chat bubbles in Sky AI, row cards in Files, a gloss
+palette in Paint, a grid-lined graph panel in Monitor, gradient theme cards
+in Settings, and a sparkle-logo splash screen.
+
 ## 🗂️ Folder structure — thousands tracked, 100,000+ generated
 
 Sky OS is laid out like a real modern OS: **8,539 folders in git**

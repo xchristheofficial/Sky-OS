@@ -88,9 +88,14 @@ sector_ok:
 
     .code32
     /* Far jump to protected_start via code selector 0x08. Encoded
-     * as raw bytes (EA <offset32> <selector16>) so it assembles
-     * identically regardless of GAS .code16/.code32 rendering. */
-    .byte 0xEA
+     * as raw bytes (66 EA <offset32> <selector16>) so it assembles
+     * identically regardless of GAS .code16/.code32 rendering.
+     * The 0x66 operand-size prefix is ESSENTIAL: at this point CS
+     * still carries its real-mode descriptor (D=0), so without the
+     * prefix the CPU decodes EA as a 16-bit far jump — offset32's
+     * high bytes become the selector (0x0000) and the jump #GPs
+     * into a triple fault on real hardware/QEMU. */
+    .byte 0x66, 0xEA
     .long protected_start
     .word 0x08
 

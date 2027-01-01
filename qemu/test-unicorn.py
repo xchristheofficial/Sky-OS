@@ -92,7 +92,7 @@ def serial_port_write(port, value):
         feed_next_command_if_prompted()
     elif port == 0x92:  # A20 fast gate
         state["a20"] = value
-    elif port in (0xB004, 0x604) and value in (0x2000, 0x2002):
+    elif port in (0xB004, 0x604) and value in (0x2000, 0x2002, 0x3C00):
         state["shutdown"] = True
     elif port == 0x8900 and value == 0x3400:
         state["shutdown"] = True
@@ -212,7 +212,10 @@ def main():
     uc.hook_add(UC_HOOK_INSN, hook_in, None, 1, 0, UC_X86_INS_IN)
 
     def stop_at_far_jump(core, address, _size, _user):
-        if core.mem_read(address, 1)[0] == 0xEA:  # far jump opcode
+        # far jump opcode EA, with the 0x66 operand-size prefix the
+        # bootloader needs for a 32-bit jump from a 16-bit CS
+        b0 = core.mem_read(address, 1)[0]
+        if b0 == 0xEA or (b0 == 0x66 and core.mem_read(address + 1, 1)[0] == 0xEA):
             core.emu_stop()
 
     uc.hook_add(UC_HOOK_CODE, stop_at_far_jump)
@@ -222,11 +225,14 @@ def main():
         print(f"phase-1 emulation stopped: {e} (EIP={uc.reg_read(UC_X86_REG_EIP):#x})")
 
     far_addr = uc.reg_read(UC_X86_REG_EIP)
-    far_bytes = bytes(uc.mem_read(far_addr, 7))
-    if not far_bytes or far_bytes[0] != 0xEA:
+    far_bytes = bytes(uc.mem_read(far_addr, 8))
+    if far_bytes[:2] == b"\x66\xea":
+        pm_target = struct.unpack("<I", far_bytes[2:6])[0]
+    elif far_bytes[:1] == b"\xea":
+        pm_target = struct.unpack("<I", far_bytes[1:5])[0]
+    else:
         print(f"bootloader never reached its far jump (stopped at EIP={far_addr:#x})")
         return 1
-    pm_target = struct.unpack("<I", far_bytes[1:5])[0]
     gdtr = uc.reg_read(UC_X86_REG_GDTR)
     print(f"protected-mode switch at {far_addr:#x} -> target {pm_target:#x} (GDTR {gdtr})")
     ram = bytes(uc.mem_read(0, MEM_SIZE))

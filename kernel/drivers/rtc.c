@@ -29,8 +29,12 @@ static uint8_t bcd_to_bin(uint8_t v) {
 }
 
 void rtc_now(sky_time_t *out) {
-    /* Wait until "update in progress" clears, then snapshot. */
-    while ((cmos_read(REG_STATUS_A) & 0x80) != 0) { }
+    /* Wait until "update in progress" clears, then snapshot. The
+     * spin is bounded: a stuck UIP bit (emulator quirk, dead RTC)
+     * must degrade to a possibly-torn read, never a hung boot. */
+    for (uint32_t spin = 0; spin < 1000000u; spin++) {
+        if ((cmos_read(REG_STATUS_A) & 0x80) == 0) break;
+    }
 
     uint8_t sec   = cmos_read(REG_SEC);
     uint8_t min   = cmos_read(REG_MIN);

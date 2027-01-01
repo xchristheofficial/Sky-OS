@@ -31,8 +31,15 @@ void fb_putpixel(int x, int y, uint32_t color);
 uint32_t fb_getpixel(int x, int y);
 void fb_fill_rect(int x, int y, int w, int h, uint32_t color);
 void fb_fill_rounded(int x, int y, int w, int h, int r, uint32_t color);
+/* Vertical two-stop gradient inside a rounded rect. */
+void fb_fill_rounded_gradient(int x, int y, int w, int h, int r, uint32_t top, uint32_t bottom);
 /* Alpha-blend a solid rect over current contents (alpha: 0..255). */
 void fb_blend_rect(int x, int y, int w, int h, uint32_t color, int alpha);
+/* Alpha-blend a rounded rect (glass panels, soft shadows). */
+void fb_blend_rounded(int x, int y, int w, int h, int r, uint32_t color, int alpha);
+void fb_fill_circle(int cx, int cy, int r, uint32_t color);
+/* Circle with a radial alpha falloff (wallpaper glows, halos). */
+void fb_blend_circle_soft(int cx, int cy, int r, uint32_t color, int max_alpha);
 
 /* 8x8 bitmap text (font8x8.c). `scale` magnifies each pixel block. */
 void fb_draw_char(int x, int y, char c, uint32_t color, int scale);
