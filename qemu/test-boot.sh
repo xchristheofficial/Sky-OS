@@ -83,5 +83,9 @@ if [ "$fail" -eq 0 ]; then
   echo "QEMU BOOT TEST: PASS — Sky OS boots and the Sky Shell works over serial."
 else
   echo "QEMU BOOT TEST: FAIL — see log above ($LOG)." >&2
+  # Surface the serial log tail as a GitHub check annotation (base64) so
+  # failures stay diagnosable from the check-runs API alone.
+  enc=$(tail -c 3000 "$LOG" | base64 -w0)
+  echo "::error title=Sky OS QEMU serial log tail (base64)::${enc}"
 fi
 exit $fail
